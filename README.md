@@ -4,6 +4,8 @@ Minimalna, „cloudy” aplikacja do komunikacji miejskiej we Wrocławiu: tramwa
 
 Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań i sesja anonimowa nie są widoczne w przeglądarce. Backend można postawić na zawsze w chmurze, żeby telefon działał bez włączonego komputera.
 
+**Live (Render Free):** https://jakdojade-wroclaw-mini.onrender.com — keepalive przez GitHub Actions utrzymuje instancję aktywną.
+
 ## Co potrafi
 
 - Najbliższe przystanki z lokalizacji (albo centrum Wrocławia, jeśli lokalizacja jest wyłączona).
@@ -69,7 +71,7 @@ API Jakdojade
 
 Telefon nie odpytuje Jakdojade bezpośrednio. Robi to jeden zawsze włączony serwer, który cache’uje odjazdy i dzieli je między wszystkich użytkowników. Dzięki temu komputer nie musi być włączony, a limit API jest wykorzystywany oszczędnie.
 
-**Rekomendacja:** Fly.io, jeśli ma być najszybciej. Oracle Cloud Always Free + `sslip.io`, jeśli ma być zero kosztów. Raspberry Pi / NAS, jeśli już masz taki sprzęt.
+**Wdrożone:** Render Free + keepalive. Fly.io, VPS, Oracle Cloud Always Free + `sslip.io` oraz Raspberry Pi / NAS to alternatywy.
 
 ### Opcja A — Fly.io (najprostsza, bez własnej domeny)
 
