@@ -1,0 +1,21 @@
+name: keepalive
+
+on:
+  schedule:
+    # Render usypia po 15 min bez ruchu. Ping co 5 min utrzymuje serwis.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Render
+        env:
+          RENDER_URL: ${{ vars.RENDER_URL }}
+        run: |
+          if [ -z "$RENDER_URL" ]; then
+            echo "RENDER_URL is not set; skipping."
+            exit 0
+          fi
+          curl -fsS "${RENDER_URL%/}/api/status" > /dev/null
