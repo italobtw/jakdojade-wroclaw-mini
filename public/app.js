@@ -6,6 +6,10 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const CENTER = { lat: 51.11006, lon: 17.03199 };
 const FAV_KEY = "jd.favs.v2";
 const REFRESH_MS = 25000;
+const SHEET_MEDIUM = 0.46;
+const SHEET_LARGE = 0.8;
+const SHEET_MIN = 0.3;
+const SHEET_MAX = 0.9;
 
 const mapEl = document.getElementById("map");
 const sheet = document.getElementById("sheet");
@@ -33,6 +37,7 @@ const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 const state = {
   view: "list",
   tab: "nearby",
+  sheetDetent: "medium",
   user: null,
   nearby: [],
   favs: loadFavorites(),
@@ -320,7 +325,7 @@ function flyToStop(stop) {
   try {
     const point = map
       .project([stop.y, stop.x], zoom)
-      .add([0, Math.round(window.innerHeight * 0.28)]);
+      .add([0, Math.round(window.innerHeight * 0.34)]);
     map.flyTo(map.unproject(point, zoom), zoom, { duration: 0.65 });
   } catch {}
 }
@@ -333,7 +338,104 @@ function updateMapCredit() {
   mapCredit.style.bottom = `${Math.max(10, window.innerHeight - rect.top + 10)}px`;
 }
 
+function setSheetDetent(detent, { animate = true } = {}) {
+  const next = detent === "large" ? "large" : "medium";
+  state.sheetDetent = next;
+  const ratio = next === "large" ? SHEET_LARGE : SHEET_MEDIUM;
+  const height = Math.round(window.innerHeight * ratio);
+  if (!animate) sheet.style.transition = "none";
+  sheet.style.height = `${height}px`;
+  sheet.classList.toggle("large", next === "large");
+  updateMapCredit();
+  if (!animate) {
+    requestAnimationFrame(() => {
+      sheet.style.transition = "";
+    });
+  }
+}
+
+function initSheetDrag() {
+  const grip = sheet.querySelector(".sheet-grip");
+  if (!grip) return;
+
+  let dragging = false;
+  let moved = false;
+  let toggleOnTap = false;
+  let startY = 0;
+  let startHeight = 0;
+
+  const onDown = (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    const target = event.target;
+    const onGrip = Boolean(target.closest(".sheet-grip"));
+    const head = target.closest(".sheet-head");
+    const onHead = Boolean(head && !target.closest("button"));
+    if (!onGrip && !onHead) return;
+    event.preventDefault();
+    dragging = true;
+    moved = false;
+    toggleOnTap = onGrip;
+    startY = event.clientY;
+    startHeight = sheet.getBoundingClientRect().height;
+    sheet.style.transition = "none";
+    sheet.classList.add("dragging");
+    grip.classList.add("dragging");
+    try {
+      sheet.setPointerCapture(event.pointerId);
+    } catch {}
+  };
+
+  const onMove = (event) => {
+    if (!dragging) return;
+    const delta = startY - event.clientY;
+    if (Math.abs(delta) > 3) moved = true;
+    const min = window.innerHeight * SHEET_MIN;
+    const max = window.innerHeight * SHEET_MAX;
+    const height = Math.max(min, Math.min(max, startHeight + delta));
+    sheet.style.height = `${height}px`;
+    updateMapCredit();
+  };
+
+  const finish = (event, cancelled = false) => {
+    if (!dragging) return;
+    dragging = false;
+    sheet.classList.remove("dragging");
+    grip.classList.remove("dragging");
+    try {
+      sheet.releasePointerCapture(event.pointerId);
+    } catch {}
+    sheet.style.transition = "";
+    if (cancelled) {
+      setSheetDetent(state.sheetDetent);
+      return;
+    }
+    if (!moved) {
+      if (toggleOnTap) {
+        setSheetDetent(state.sheetDetent === "large" ? "medium" : "large");
+        haptic("light");
+      } else {
+        setSheetDetent(state.sheetDetent);
+      }
+      return;
+    }
+    const ratio = sheet.getBoundingClientRect().height / window.innerHeight;
+    const detent =
+      Math.abs(ratio - SHEET_MEDIUM) <= Math.abs(ratio - SHEET_LARGE)
+        ? "medium"
+        : "large";
+    setSheetDetent(detent);
+    haptic("light");
+  };
+
+  sheet.addEventListener("pointerdown", onDown);
+  sheet.addEventListener("pointermove", onMove);
+  sheet.addEventListener("pointerup", (event) => finish(event, false));
+  sheet.addEventListener("pointercancel", (event) => finish(event, true));
+}
+
 function bindUi() {
+  initSheetDrag();
+  setSheetDetent("medium", { animate: false });
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(updateMapCredit).observe(sheet);
   }
@@ -389,6 +491,7 @@ function bindUi() {
     try {
       map?.invalidateSize();
     } catch {}
+    setSheetDetent(state.sheetDetent, { animate: false });
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -667,6 +770,7 @@ function showList() {
   state.stopToken += 1;
   clearInterval(state.refreshTimer);
   sheet.classList.remove("stop-mode");
+  setSheetDetent("medium");
   renderList();
   const list = state.tab === "favs" ? state.favs : state.nearby;
   plotStops(list);
@@ -820,6 +924,7 @@ async function openStop(id) {
   const token = state.stopToken;
 
   sheet.classList.add("stop-mode");
+  setSheetDetent("large");
   renderStop();
   sheetScroll.scrollTop = 0;
   syncBackButton();

@@ -1,9 +1,7 @@
 :root {
   color-scheme: light;
-  --font: "Geist", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
     "Segoe UI", system-ui, sans-serif;
-  --font-display: "Cal Sans", "Geist", -apple-system, BlinkMacSystemFont,
-    "SF Pro Display", "Segoe UI", system-ui, sans-serif;
   --bg: #f2f2f7;
   --map-bg: #e5e5ea;
   --surface: #ffffff;
@@ -22,13 +20,7 @@
   --bus: #ff9f0a;
   --tram-bg: #1c1c1e;
   --tram-fg: #ffffff;
-  --glass-bg: rgba(255, 255, 255, 0.72);
-  --glass-strong: rgba(255, 255, 255, 0.86);
-  --glass-border: rgba(255, 255, 255, 0.55);
-  --glass-highlight: rgba(255, 255, 255, 0.7);
-  --glass-shadow: 0 12px 32px rgba(0, 0, 0, 0.12),
-    0 1px 2px rgba(0, 0, 0, 0.05);
-  --sheet-bg: rgba(255, 255, 255, 0.86);
+  --sheet-bg: rgba(242, 242, 247, 0.94);
   --veil-top: rgba(242, 242, 247, 0.9);
   --veil-bottom: rgba(242, 242, 247, 0.35);
   --credit: rgba(60, 60, 67, 0.45);
@@ -36,10 +28,10 @@
   --toast-fg: #ffffff;
   --map-pin-bg: rgba(255, 255, 255, 0.94);
   --map-pin-fg: #1c1c1e;
-  --radius-xl: 26px;
-  --radius-lg: 18px;
-  --radius-md: 14px;
-  --radius-sm: 10px;
+  --radius-xl: 16px;
+  --radius-lg: 12px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
   --hairline: 0.5px;
 }
 
@@ -63,13 +55,7 @@
   --bus: #ff9f0a;
   --tram-bg: #f2f2f7;
   --tram-fg: #1c1c1e;
-  --glass-bg: rgba(28, 28, 30, 0.66);
-  --glass-strong: rgba(28, 28, 30, 0.86);
-  --glass-border: rgba(255, 255, 255, 0.12);
-  --glass-highlight: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 16px 44px rgba(0, 0, 0, 0.55),
-    0 1px 2px rgba(0, 0, 0, 0.4);
-  --sheet-bg: rgba(28, 28, 30, 0.8);
+  --sheet-bg: rgba(0, 0, 0, 0.94);
   --veil-top: rgba(0, 0, 0, 0.72);
   --veil-bottom: rgba(0, 0, 0, 0.36);
   --credit: rgba(235, 235, 245, 0.4);
@@ -189,9 +175,7 @@ button {
   border-radius: 50%;
   background: var(--map-pin-bg);
   color: var(--map-pin-fg);
-  border: var(--hairline) solid var(--glass-border);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16),
-    inset 0 1px 0 var(--glass-highlight);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
   display: grid;
   place-items: center;
   transition: transform 0.16s ease, background 0.16s ease, color 0.16s ease;
@@ -220,9 +204,7 @@ button {
   border-radius: 50%;
   background: var(--map-pin-bg);
   color: var(--map-pin-fg);
-  border: var(--hairline) solid var(--glass-border);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18),
-    inset 0 1px 0 var(--glass-highlight);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
   display: grid;
   place-items: center;
   font-size: 12px;
@@ -244,34 +226,26 @@ button {
   transition: bottom 0.3s ease, color 0.2s ease;
 }
 
-.sheet.stop-mode ~ .map-credit {
-  bottom: calc(68vh + 14px);
-  bottom: calc(68dvh + 14px);
-}
-
 /* ---------- glass ---------- */
 
 .search-pill,
-.round-btn,
-.sheet,
-.line-panel {
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(30px) saturate(180%);
-  backdrop-filter: blur(30px) saturate(180%);
-  border: var(--hairline) solid var(--glass-border);
-  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
+.round-btn {
+  background: var(--surface);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
 }
 
-.sheet {
+.sheet,
+.line-panel {
   background: var(--sheet-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.1);
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .search-pill,
-  .round-btn,
   .sheet,
   .line-panel {
-    background: var(--glass-strong);
+    background: var(--bg);
   }
 }
 
@@ -351,7 +325,7 @@ button {
 
 .search-pill {
   height: 44px;
-  border-radius: 14px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -390,29 +364,42 @@ button {
 
 .sheet {
   position: fixed;
-  left: 6px;
-  right: 6px;
-  bottom: calc(6px + env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 30;
-  max-height: 46vh;
-  max-height: 46dvh;
+  height: 46vh;
+  height: 46dvh;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: var(--radius-xl);
-  transition: max-height 0.3s cubic-bezier(0.22, 0.8, 0.3, 1);
+  border-radius: 12px 12px 0 0;
+  background: var(--sheet-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  border-top: 0.5px solid var(--separator);
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.1);
+  transition: height 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.sheet.stop-mode {
-  max-height: 68vh;
-  max-height: 68dvh;
+.sheet.large {
+  height: 80vh;
+  height: 80dvh;
 }
 
 .sheet-grip {
   flex: 0 0 auto;
-  padding: 8px 0 4px;
+  height: 24px;
+  padding: 6px 0 2px;
   display: grid;
   place-items: center;
+  touch-action: none;
+  cursor: grab;
+}
+
+.sheet-grip.dragging,
+.sheet.dragging .sheet-grip {
+  cursor: grabbing;
 }
 
 .sheet-grip span {
@@ -427,7 +414,7 @@ button {
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 0 12px 18px;
+  padding: 0 12px calc(18px + env(safe-area-inset-bottom));
   scrollbar-width: none;
 }
 
@@ -445,6 +432,7 @@ button {
   justify-content: space-between;
   gap: 8px;
   padding: 2px 2px 8px;
+  touch-action: none;
 }
 
 .eyebrow {
@@ -457,11 +445,10 @@ button {
 
 .sheet-title {
   margin: 2px 0 0;
-  font-family: var(--font-display);
   font-size: 22px;
   line-height: 1.1;
-  font-weight: 400;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  letter-spacing: -0.03em;
 }
 
 .sheet-sub {
@@ -534,8 +521,8 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 54px;
-  padding: 9px 12px;
+  min-height: 50px;
+  padding: 8px 12px;
   border-bottom: var(--hairline) solid var(--separator);
   background: transparent;
   text-align: left;
@@ -557,7 +544,7 @@ button {
 }
 
 .stop-name {
-  font-size: 15.5px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.2;
@@ -684,11 +671,10 @@ button {
 
 .stop-title {
   margin: 8px 0 2px;
-  font-family: var(--font-display);
   font-size: 26px;
   line-height: 1.05;
-  font-weight: 400;
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  letter-spacing: -0.035em;
 }
 
 .stop-meta {
@@ -756,7 +742,7 @@ button {
   gap: 8px;
   padding: 9px 10px;
   margin: 0 0 8px;
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--fill-2);
 }
 
@@ -801,8 +787,8 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 54px;
-  padding: 8px 12px;
+  min-height: 50px;
+  padding: 7px 12px;
   border-bottom: var(--hairline) solid var(--separator);
   background: transparent;
   max-height: 180px;
@@ -830,12 +816,12 @@ button {
 
 .dep-badge {
   flex: 0 0 auto;
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -861,7 +847,7 @@ button {
 }
 
 .dep-heading {
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.2;
@@ -903,7 +889,7 @@ button {
 
 .dep-time b {
   display: block;
-  font-size: 17px;
+  font-size: 16.5px;
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.1;
@@ -932,7 +918,7 @@ button {
   gap: 6px;
   margin: 0 0 8px;
   padding: 9px 11px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--fill-2);
   color: var(--secondary);
   font-size: 10.5px;
@@ -950,7 +936,7 @@ button {
 .state-card {
   margin: 6px 0;
   padding: 22px 16px;
-  border-radius: 18px;
+  border-radius: 12px;
   background: var(--fill-2);
   text-align: center;
 }
@@ -989,7 +975,7 @@ button {
 .primary-btn {
   height: 44px;
   padding: 0 18px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--tint);
   color: #ffffff;
   font-size: 14px;
@@ -1201,8 +1187,7 @@ button {
 .overlay-line {
   display: flex;
   align-items: flex-end;
-  padding: 6px;
-  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  padding: 0;
   background: rgba(0, 0, 0, 0.28);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
@@ -1214,8 +1199,9 @@ button {
   max-height: 88dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 14px 20px;
-  border-radius: var(--radius-xl);
+  padding: 6px 14px calc(20px + env(safe-area-inset-bottom));
+  border-radius: 12px 12px 0 0;
+  border-top: 0.5px solid var(--separator);
   scrollbar-width: none;
 }
 
@@ -1407,7 +1393,7 @@ button {
   }
 
   .overlay-line {
-    align-items: center;
+    align-items: flex-end;
     justify-content: center;
   }
 
