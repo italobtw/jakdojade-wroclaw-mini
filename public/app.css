@@ -70,8 +70,8 @@
   --glass-shadow: 0 16px 44px rgba(0, 0, 0, 0.55),
     0 1px 2px rgba(0, 0, 0, 0.4);
   --sheet-bg: rgba(28, 28, 30, 0.8);
-  --veil-top: rgba(0, 0, 0, 0.88);
-  --veil-bottom: rgba(0, 0, 0, 0.5);
+  --veil-top: rgba(0, 0, 0, 0.72);
+  --veil-bottom: rgba(0, 0, 0, 0.36);
   --credit: rgba(235, 235, 245, 0.4);
   --toast-bg: #f2f2f7;
   --toast-fg: #000000;
@@ -1391,6 +1391,10 @@ button {
   .sheet {
     left: calc(50% - 260px);
     right: calc(50% - 260px);
+  }
+
+  .map-credit {
+    left: calc(50% - 260px);
   }
 
   .search-head,
