@@ -341,8 +341,13 @@ function updateMapCredit() {
 function setSheetDetent(detent, { animate = true } = {}) {
   const next = detent === "large" ? "large" : "medium";
   state.sheetDetent = next;
-  const ratio = next === "large" ? SHEET_LARGE : SHEET_MEDIUM;
-  const height = Math.round(window.innerHeight * ratio);
+  const height =
+    next === "large"
+      ? Math.round(window.innerHeight * SHEET_LARGE)
+      : Math.min(
+          Math.round(window.innerHeight * 0.6),
+          Math.max(340, Math.round(window.innerHeight * SHEET_MEDIUM))
+        );
   if (!animate) sheet.style.transition = "none";
   sheet.style.height = `${height}px`;
   sheet.classList.toggle("large", next === "large");
