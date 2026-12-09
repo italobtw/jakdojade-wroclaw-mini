@@ -1077,7 +1077,7 @@ function updateDepartures() {
 
 function tick() {
   const now = Date.now();
-  for (const row of $(".dep[data-at]")) {
+  for (const row of $$(".dep[data-at]")) {
     const at = Number(row.dataset.at);
     if (!Number.isFinite(at)) continue;
     if (at <= now) {
