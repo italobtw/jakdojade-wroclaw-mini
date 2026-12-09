@@ -20,11 +20,15 @@ const searchResults = document.getElementById("searchResults");
 const lineOverlay = document.getElementById("lineOverlay");
 const linePanel = document.getElementById("linePanel");
 const toastEl = document.getElementById("toast");
+const mapCredit = document.querySelector(".map-credit");
 
 let map = null;
 let stopLayer = null;
 let userLayer = null;
+let mapLightLayer = null;
+let mapDarkLayer = null;
 const markers = new Map();
+const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
 const state = {
   view: "list",
@@ -66,6 +70,7 @@ const timeFormatter = new Intl.DateTimeFormat("pl-PL", {
 
 initTelegram();
 initMap();
+initTheme();
 bindUi();
 renderStart();
 loadNearby({ fit: true });
@@ -81,12 +86,6 @@ function initTelegram() {
     tg.expand();
   } catch {}
   try {
-    tg.setHeaderColor("#e9e6df");
-  } catch {}
-  try {
-    tg.setBackgroundColor("#e9e6df");
-  } catch {}
-  try {
     tg.disableVerticalSwipes();
   } catch {}
   try {
@@ -100,6 +99,9 @@ function initTelegram() {
         } catch {}
       }, 80);
     });
+  } catch {}
+  try {
+    tg.onEvent?.("themeChanged", () => applyTheme());
   } catch {}
   try {
     tg.BackButton?.onClick(() => goBack());
@@ -148,10 +150,18 @@ function initMap() {
       zoomSnap: 0.5,
     }).setView([CENTER.lat, CENTER.lon], 14);
 
-    L.tileLayer(
+    const tileOptions = { maxZoom: 19, maxNativeZoom: 16 };
+    mapLightLayer = L.tileLayer(
       "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-      { maxZoom: 19, maxNativeZoom: 16 }
-    ).addTo(map);
+      tileOptions
+    );
+    mapDarkLayer = L.tileLayer(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      tileOptions
+    );
+    const initialTheme =
+      document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    (initialTheme === "dark" ? mapDarkLayer : mapLightLayer).addTo(map);
     stopLayer =
       typeof L.markerClusterGroup === "function"
         ? L.markerClusterGroup({
@@ -178,6 +188,44 @@ function initMap() {
     console.error("Mapa:", error);
     map = null;
   }
+}
+
+function initTheme() {
+  if (themeMedia.addEventListener) themeMedia.addEventListener("change", applyTheme);
+  else themeMedia.addListener?.(applyTheme);
+  applyTheme();
+}
+
+function applyTheme() {
+  const inTelegram = Boolean(tg?.initData);
+  const tgScheme = tg?.colorScheme;
+  const theme =
+    inTelegram && (tgScheme === "dark" || tgScheme === "light")
+      ? tgScheme
+      : themeMedia.matches
+        ? "dark"
+        : "light";
+  document.documentElement.dataset.theme = theme;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", theme === "dark" ? "#000000" : "#f2f2f7");
+  }
+  const bg = theme === "dark" ? "#000000" : "#f2f2f7";
+  try {
+    tg?.setHeaderColor?.(bg);
+  } catch {}
+  try {
+    tg?.setBackgroundColor?.(bg);
+  } catch {}
+  applyMapTheme(theme);
+}
+
+function applyMapTheme(theme) {
+  if (!map || !mapLightLayer || !mapDarkLayer) return;
+  const show = theme === "dark" ? mapDarkLayer : mapLightLayer;
+  const hide = theme === "dark" ? mapLightLayer : mapDarkLayer;
+  if (map.hasLayer(hide)) map.removeLayer(hide);
+  if (!map.hasLayer(show)) show.addTo(map);
 }
 
 function plotStops(stops = [], selectedId = null, { reveal = false } = {}) {
@@ -279,7 +327,18 @@ function flyToStop(stop) {
 
 /* ---------------- ui wiring ---------------- */
 
+function updateMapCredit() {
+  if (!mapCredit || !sheet) return;
+  const rect = sheet.getBoundingClientRect();
+  mapCredit.style.bottom = `${Math.max(10, window.innerHeight - rect.top + 10)}px`;
+}
+
 function bindUi() {
+  if (typeof ResizeObserver === "function") {
+    new ResizeObserver(updateMapCredit).observe(sheet);
+  }
+  window.addEventListener("resize", updateMapCredit);
+  updateMapCredit();
   searchBtn?.addEventListener("click", openSearch);
   locateBtn?.addEventListener("click", () => requestLocation());
   searchCancel?.addEventListener("click", closeSearch);
@@ -670,9 +729,10 @@ function renderList() {
         <svg class="i"><use href="#i-locate"></use></svg>
       </button>
     </div>
-    <div class="tabs">
-      <button type="button" data-tab="nearby" class="${isFavs ? "" : "active"}">Blisko</button>
-      <button type="button" data-tab="favs" class="${isFavs ? "active" : ""}">Ulubione</button>
+    <div class="tabs" data-active="${isFavs ? "favs" : "nearby"}" role="tablist">
+      <span class="tabs-thumb" aria-hidden="true"></span>
+      <button type="button" role="tab" aria-selected="${!isFavs}" data-tab="nearby" class="${isFavs ? "" : "active"}">Blisko</button>
+      <button type="button" role="tab" aria-selected="${isFavs}" data-tab="favs" class="${isFavs ? "active" : ""}">Ulubione</button>
     </div>
     <div class="sheet-sub">${esc(subtitle)}</div>
     ${isFavs ? favoritesHtml(list) : stopListHtml(list)}`;
@@ -894,7 +954,7 @@ function renderStop() {
     <div class="line-rail">${chips}</div>
     ${focus}
     <div id="stopNotice">${staleNoticeHtml()}</div>
-    <div id="depList">${departuresHtml()}</div>
+    <div id="depList" class="dep-list">${departuresHtml()}</div>
     <p class="updated">${
       state.lastUpdated ? `Zaktualizowano ${fmtClock(state.lastUpdated)}` : ""
     }</p>`;
