@@ -10,7 +10,7 @@ import {
   CITY_NAME,
   CITY_CENTER,
 } from "./lib/stops.mjs";
-import { smartTitle } from "./lib/text.mjs";
+import { normalizeName, smartTitle } from "./lib/text.mjs";
 import { DepartureCache } from "./lib/store.mjs";
 import { SwrCache, singleflight } from "./lib/cache.mjs";
 import { normalizeDepartures, parseApiDate, vehicleKind } from "./lib/departures.mjs";
@@ -142,6 +142,136 @@ function publicStopWithCodes(stop, origin) {
     ...index.publicStop(stop, origin),
     codes: stop.codes,
   };
+}
+
+const LINE_ROUTE_TTL = 6 * 60 * 60 * 1000;
+const LINE_ROUTES_MAX = 240;
+const lineRoutes = new Map();
+
+function normalizeLineRoute(id, data) {
+  const line = {
+    id: data?.line?.lineId ?? id,
+    name: data?.line?.lineName ?? "",
+    type: vehicleKind(data?.line?.lineVehicleType),
+  };
+  const directions = [];
+  for (const direction of data?.directions ?? []) {
+    const rawStops = Array.isArray(direction?.stops) ? direction.stops : [];
+    const main = direction?.drawing?.mainVariant;
+    let chosen = rawStops;
+    if (Array.isArray(main) && main.length) {
+      const byIndex = new Map(rawStops.map((stop, stopIndex) => [stopIndex, stop]));
+      chosen = main
+        .map((entry) => byIndex.get(entry?.stopIndex))
+        .filter(Boolean);
+    }
+    const stops = chosen
+      .map((entry) => {
+        const point = entry?.stopPoint;
+        const x = Number(point?.coordinate?.x_lon);
+        const y = Number(point?.coordinate?.y_lat);
+        if (!point?.stopPointCode || !Number.isFinite(x) || !Number.isFinite(y)) {
+          return null;
+        }
+        return {
+          code: String(point.stopPointCode),
+          name: smartTitle(point.stopName || ""),
+          x,
+          y,
+          minutes: Number.isFinite(Number(entry?.travelMinutesSum))
+            ? Number(entry.travelMinutesSum)
+            : null,
+          variant: Boolean(entry?.variantStop),
+        };
+      })
+      .filter(Boolean);
+    if (stops.length) {
+      directions.push({
+        heading: smartTitle(direction?.lineHeadingText || ""),
+        stops,
+      });
+    }
+  }
+  return { line, directions };
+}
+
+function getLineRoute(id) {
+  const hit = lineRoutes.get(id);
+  if (hit && Date.now() - hit.at < LINE_ROUTE_TTL) return Promise.resolve(hit.data);
+  return singleflight("line-route:" + id, async () => {
+    const data = await client.request(
+      "/api/jd/v1/schedule/line",
+      { city_symbol: CITY, line_id: id },
+      { ttl: LINE_ROUTE_TTL }
+    );
+    const route = normalizeLineRoute(id, data);
+    lineRoutes.set(id, { at: Date.now(), data: route });
+    if (lineRoutes.size > LINE_ROUTES_MAX) {
+      let oldestKey = null;
+      let oldestAt = Infinity;
+      for (const [key, entry] of lineRoutes) {
+        if (entry.at < oldestAt) {
+          oldestAt = entry.at;
+          oldestKey = key;
+        }
+      }
+      if (oldestKey) lineRoutes.delete(oldestKey);
+    }
+    return route;
+  });
+}
+
+function routeCodeSet(stop) {
+  return new Set((stop?.codes ?? []).map((code) => String(code)));
+}
+
+function firstRouteIndex(routeStops, codes) {
+  let first = -1;
+  for (let index = 0; index < routeStops.length; index += 1) {
+    if (codes.has(String(routeStops[index].code))) {
+      first = index;
+      break;
+    }
+  }
+  return first;
+}
+
+function headingReaches(routeStops, destIndex, heading, directionHeading) {
+  const normalized = normalizeName(heading);
+  if (!normalized) return false;
+  if (normalized === normalizeName(directionHeading)) return true;
+  let headingIndex = -1;
+  for (let index = 0; index < routeStops.length; index += 1) {
+    const name = normalizeName(routeStops[index].name);
+    if (!name) continue;
+    if (
+      name === normalized ||
+      name.startsWith(normalized + " ") ||
+      normalized.startsWith(name + " ")
+    ) {
+      headingIndex = index;
+      break;
+    }
+  }
+  return headingIndex >= destIndex;
+}
+
+async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    async () => {
+      while (true) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= items.length) return;
+        results[index] = await fn(items[index], index);
+      }
+    }
+  );
+  await Promise.all(workers);
+  return results;
 }
 
 async function handleApi(req, res, url) {
@@ -318,61 +448,307 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  if (pathname === "/api/trip") {
+    if (!index.ready) {
+      sendJson(res, 503, {
+        error: "Indeks przystanków się buduje",
+        warming: true,
+        progress: index.progress,
+      });
+      return;
+    }
+
+    const toId = (url.searchParams.get("to") || "").trim();
+    const toStop = index.get(toId);
+    if (!toStop) {
+      sendJson(res, 404, { error: "Nie znaleziono przystanku docelowego" });
+      return;
+    }
+
+    const fromId = (url.searchParams.get("from") || "").trim();
+    let origins = [];
+    let fromMeta = null;
+
+    if (fromId) {
+      const fromStop = index.get(fromId);
+      if (!fromStop) {
+        sendJson(res, 404, { error: "Nie znaleziono przystanku początkowego" });
+        return;
+      }
+      origins = [{ stop: fromStop, distance: null }];
+      fromMeta = {
+        mode: "stop",
+        stop: index.publicStop(fromStop, hasOrigin ? origin : null),
+      };
+    } else {
+      const lat = parseNumber(url.searchParams.get("lat"));
+      const lon = parseNumber(url.searchParams.get("lon"));
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lon) ||
+        lat < -90 ||
+        lat > 90 ||
+        lon < -180 ||
+        lon > 180
+      ) {
+        sendJson(res, 400, { error: "Brak współrzędnych początkowych" });
+        return;
+      }
+      const limit = Math.max(
+        5,
+        Math.min(15, Math.round(parseNumber(url.searchParams.get("limit"), 10)))
+      );
+      const nearby = index.nearby(lat, lon, limit);
+      origins = nearby
+        .map((pub) => {
+          const internal = index.get(pub.id);
+          return internal ? { stop: internal, distance: pub.distance } : null;
+        })
+        .filter(Boolean);
+      fromMeta = {
+        mode: "nearby",
+        center: { lat, lon },
+        stops: nearby.map((pub) => ({
+          id: pub.id,
+          name: pub.name,
+          x: pub.x,
+          y: pub.y,
+          distance: pub.distance,
+          walkMinutes: Number.isFinite(pub.distance)
+            ? Math.max(1, Math.round(pub.distance / 80))
+            : null,
+        })),
+      };
+    }
+
+    if (!origins.length) {
+      sendJson(res, 200, {
+        from: fromMeta,
+        to: {
+          id: toStop.id,
+          name: toStop.name,
+          x: toStop.x,
+          y: toStop.y,
+          types: toStop.types,
+          lines: toStop.lines,
+        },
+        connections: [],
+        origins: [],
+        searchedLines: 0,
+        warning: null,
+      });
+      return;
+    }
+
+    const toCodes = new Set((toStop.codes ?? []).map((code) => String(code)));
+    const toLineIds = new Set(toStop.lines.map((line) => line.id));
+    const sharedLines = new Map();
+
+    for (const originEntry of origins) {
+      for (const line of originEntry.stop.lines) {
+        if (!toLineIds.has(line.id)) continue;
+        let entry = sharedLines.get(line.id);
+        if (!entry) {
+          entry = { line, origins: [] };
+          sharedLines.set(line.id, entry);
+        }
+        entry.origins.push(originEntry);
+      }
+    }
+
+    const shared = [...sharedLines.values()]
+      .sort((a, b) => a.line.name.localeCompare(b.line.name, "pl", { numeric: true }))
+      .slice(0, 12);
+    const candidates = [];
+    const warnings = [];
+
+    await mapLimit(shared, 2, async (entry) => {
+      try {
+        const route = await getLineRoute(entry.line.id);
+        for (const originEntry of entry.origins) {
+          const originCodes = routeCodeSet(originEntry.stop);
+          let best = null;
+          route.directions.forEach((direction, directionIndex) => {
+            const destIndex = firstRouteIndex(direction.stops, toCodes);
+            if (destIndex < 0) return;
+            const originIndex = firstRouteIndex(direction.stops, originCodes);
+            if (originIndex < 0 || originIndex >= destIndex) return;
+            const a = direction.stops[originIndex];
+            const b = direction.stops[destIndex];
+            const minutesA = Number(a.minutes);
+            const minutesB = Number(b.minutes);
+            const rideMinutes =
+              Number.isFinite(minutesA) &&
+              Number.isFinite(minutesB) &&
+              minutesB > minutesA
+                ? Math.round(minutesB - minutesA)
+                : Math.max(2, Math.round((destIndex - originIndex) * 2));
+            const candidate = {
+              originEntry,
+              routeStops: direction.stops,
+              direction,
+              directionIndex,
+              destIndex,
+              originIndex,
+              line: entry.line,
+              rideMinutes,
+              stopCount: destIndex - originIndex,
+            };
+            if (
+              !best ||
+              candidate.rideMinutes < best.rideMinutes ||
+              (candidate.rideMinutes === best.rideMinutes &&
+                candidate.stopCount < best.stopCount)
+            ) {
+              best = candidate;
+            }
+          });
+          if (best) candidates.push(best);
+        }
+      } catch (error) {
+        warnings.push(error?.message || "line error");
+      }
+    });
+
+    const deduped = new Map();
+    for (const candidate of candidates) {
+      const key = candidate.originEntry.stop.id + "|" + candidate.line.id;
+      const previous = deduped.get(key);
+      if (
+        !previous ||
+        candidate.rideMinutes < previous.rideMinutes ||
+        (candidate.rideMinutes === previous.rideMinutes &&
+          candidate.stopCount < previous.stopCount)
+      ) {
+        deduped.set(key, candidate);
+      }
+    }
+
+    const originById = new Map(origins.map((entry) => [entry.stop.id, entry]));
+    const ordered = [...deduped.values()].sort((a, b) => {
+      const aWalk = Number.isFinite(a.originEntry.distance)
+        ? Math.round(a.originEntry.distance / 80)
+        : 0;
+      const bWalk = Number.isFinite(b.originEntry.distance)
+        ? Math.round(b.originEntry.distance / 80)
+        : 0;
+      return aWalk + a.rideMinutes - (bWalk + b.rideMinutes);
+    });
+    const departureOrigins = [
+      ...new Set(ordered.map((candidate) => candidate.originEntry.stop.id)),
+    ].slice(0, 2);
+    const departuresByOrigin = new Map();
+
+    await mapLimit(departureOrigins, 1, async (id) => {
+      const entry = originById.get(id);
+      if (!entry) return;
+      try {
+        const value = await fetchDeparturesValue(entry.stop);
+        departuresByOrigin.set(id, value.departures ?? []);
+      } catch {
+        // Departures are optional; the connection is still useful without them.
+      }
+    });
+
+    const connections = [...deduped.values()]
+      .map((candidate) => {
+        const entry = originById.get(candidate.originEntry.stop.id);
+        const walkMinutes = Number.isFinite(entry?.distance)
+          ? Math.max(1, Math.round(entry.distance / 80))
+          : null;
+        const departures = (departuresByOrigin.get(candidate.originEntry.stop.id) ?? [])
+          .filter(
+            (departure) =>
+              departure.lineId === candidate.line.id &&
+              headingReaches(
+                candidate.routeStops,
+                candidate.destIndex,
+                departure.heading,
+                candidate.direction.heading
+              )
+          )
+          .slice(0, 3)
+          .map((departure) => ({
+            at: departure.at,
+            heading: departure.heading,
+            live: departure.live,
+          }));
+        const waitMinutes = departures.length
+          ? Math.max(0, Math.ceil((departures[0].at - Date.now()) / 60000))
+          : null;
+        const totalMinutes =
+          walkMinutes !== null && waitMinutes !== null
+            ? walkMinutes + waitMinutes + candidate.rideMinutes
+            : null;
+        return {
+          from: {
+            id: candidate.originEntry.stop.id,
+            name: candidate.originEntry.stop.name,
+            x: candidate.originEntry.stop.x,
+            y: candidate.originEntry.stop.y,
+            distance: entry?.distance ?? null,
+            walkMinutes,
+          },
+          line: candidate.line,
+          direction: candidate.direction.heading,
+          stops: candidate.stopCount,
+          rideMinutes: candidate.rideMinutes,
+          waitMinutes,
+          totalMinutes,
+          departuresLoaded: departuresByOrigin.has(candidate.originEntry.stop.id),
+          departures,
+        };
+      })
+      .sort((a, b) => {
+        const rank = (item) =>
+          item.departures.length ? 0 : item.departuresLoaded ? 2 : 1;
+        const aTimed = rank(a);
+        const bTimed = rank(b);
+        if (aTimed !== bTimed) return aTimed - bTimed;
+        const aScore = a.totalMinutes ?? (a.walkMinutes ?? 0) + a.rideMinutes;
+        const bScore = b.totalMinutes ?? (b.walkMinutes ?? 0) + b.rideMinutes;
+        return aScore - bScore || (a.walkMinutes ?? 0) - (b.walkMinutes ?? 0);
+      })
+      .slice(0, 8);
+
+    sendJson(res, 200, {
+      from: fromMeta,
+      to: {
+        id: toStop.id,
+        name: toStop.name,
+        x: toStop.x,
+        y: toStop.y,
+        types: toStop.types,
+        lines: toStop.lines,
+      },
+      connections,
+      origins: origins.map((entry) => ({
+        id: entry.stop.id,
+        name: entry.stop.name,
+        x: entry.stop.x,
+        y: entry.stop.y,
+        distance: entry.distance,
+        walkMinutes: Number.isFinite(entry.distance)
+          ? Math.max(1, Math.round(entry.distance / 80))
+          : null,
+      })),
+      searchedLines: shared.length,
+      warning:
+        warnings.length > 0
+          ? "Część linii nie odpowiedziała — spróbuj ponownie."
+          : null,
+    });
+    return;
+  }
+
   if (pathname === "/api/line") {
     const id = (url.searchParams.get("id") || "").trim();
     if (!id) {
       sendJson(res, 400, { error: "Brak parametru id" });
       return;
     }
-    const data = await client.request(
-      "/api/jd/v1/schedule/line",
-      { city_symbol: CITY, line_id: id },
-      { ttl: 6 * 60 * 60 * 1000 }
-    );
-    const line = {
-      id: data?.line?.lineId ?? id,
-      name: data?.line?.lineName ?? "",
-      type: vehicleKind(data?.line?.lineVehicleType),
-    };
-    const directions = [];
-    for (const direction of data?.directions ?? []) {
-      const rawStops = Array.isArray(direction?.stops) ? direction.stops : [];
-      const main = direction?.drawing?.mainVariant;
-      let chosen = rawStops;
-      if (Array.isArray(main) && main.length) {
-        const byIndex = new Map(rawStops.map((stop, stopIndex) => [stopIndex, stop]));
-        chosen = main
-          .map((entry) => byIndex.get(entry?.stopIndex))
-          .filter(Boolean);
-      }
-      const stops = chosen
-        .map((entry) => {
-          const point = entry?.stopPoint;
-          const x = Number(point?.coordinate?.x_lon);
-          const y = Number(point?.coordinate?.y_lat);
-          if (!point?.stopPointCode || !Number.isFinite(x) || !Number.isFinite(y)) {
-            return null;
-          }
-          return {
-            code: String(point.stopPointCode),
-            name: smartTitle(point.stopName || ""),
-            x,
-            y,
-            minutes: Number.isFinite(Number(entry?.travelMinutesSum))
-              ? Number(entry.travelMinutesSum)
-              : null,
-            variant: Boolean(entry?.variantStop),
-          };
-        })
-        .filter(Boolean);
-      if (stops.length) {
-        directions.push({
-          heading: smartTitle(direction?.lineHeadingText || ""),
-          stops,
-        });
-      }
-    }
-    sendJson(res, 200, { line, directions });
+    const route = await getLineRoute(id);
+    sendJson(res, 200, route);
     return;
   }
 

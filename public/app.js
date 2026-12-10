@@ -5,15 +5,22 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const CENTER = { lat: 51.11006, lon: 17.03199 };
 const FAV_KEY = "jd.favs.v2";
+const HABITS_KEY = "jd.habits.v1";
 const REFRESH_MS = 25000;
+const NEAREST_LIMIT = 5;
 const SHEET_MEDIUM = 0.46;
-const SHEET_LARGE = 0.8;
-const SHEET_MIN = 0.3;
-const SHEET_MAX = 0.9;
+const SHEET_MIN = 0.26;
 
 const mapEl = document.getElementById("map");
 const sheet = document.getElementById("sheet");
 const sheetScroll = document.getElementById("sheetScroll");
+const topChrome = document.querySelector(".top");
+const tabbar = document.getElementById("tabbar");
+const tripPage = document.getElementById("tripPage");
+const tripScroll = document.getElementById("tripScroll");
+const favPage = document.getElementById("favPage");
+const favScroll = document.getElementById("favScroll");
+const searchSub = document.querySelector(".search-sub");
 const searchBtn = document.getElementById("searchBtn");
 const locateBtn = document.getElementById("locateBtn");
 const searchOverlay = document.getElementById("searchOverlay");
@@ -28,6 +35,7 @@ const mapCredit = document.querySelector(".map-credit");
 
 let map = null;
 let stopLayer = null;
+let routeLayer = null;
 let userLayer = null;
 let mapLightLayer = null;
 let mapDarkLayer = null;
@@ -35,12 +43,24 @@ const markers = new Map();
 const themeMedia = window.matchMedia("(prefers-color-scheme: dark)");
 
 const state = {
+  nav: "map",
   view: "list",
-  tab: "nearby",
   sheetDetent: "medium",
   user: null,
   nearby: [],
   favs: loadFavorites(),
+  habits: loadHabits(),
+  searchMode: "stop",
+  trip: {
+    from: { mode: "location" },
+    to: null,
+    loading: false,
+    data: null,
+    error: null,
+    token: 0,
+  },
+  favPreviews: {},
+  favPreviewToken: 0,
   stop: null,
   departures: [],
   lineFilter: null,
@@ -122,7 +142,11 @@ function haptic(style = "light") {
 
 function syncBackButton() {
   if (!tg?.BackButton) return;
-  const visible = state.view === "stop" || !searchOverlay.hidden || !lineOverlay.hidden;
+  const visible =
+    state.nav !== "map" ||
+    state.view === "stop" ||
+    !searchOverlay.hidden ||
+    !lineOverlay.hidden;
   try {
     if (visible) tg.BackButton.show();
     else tg.BackButton.hide();
@@ -138,9 +162,51 @@ function goBack() {
     closeSearch();
     return;
   }
+  if (state.nav !== "map") {
+    switchNav("map");
+    return;
+  }
   if (state.view === "stop") {
     showList();
   }
+}
+
+/* ---------------- navigation ---------------- */
+
+function switchNav(nav) {
+  if (nav !== "map" && nav !== "trip" && nav !== "favs") return;
+  state.nav = nav;
+  document.body.dataset.nav = nav;
+  $$("#tabbar [data-nav]").forEach((button) => {
+    const active = button.dataset.nav === nav;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  tripPage.hidden = nav !== "trip";
+  favPage.hidden = nav !== "favs";
+  if (nav === "map") {
+    setTimeout(() => {
+      try {
+        map?.invalidateSize();
+      } catch {}
+    }, 40);
+    if (state.view === "stop") {
+      setSheetDetent("large", { animate: false });
+      renderStop();
+    } else {
+      setSheetDetent("medium", { animate: false });
+      renderList();
+      plotStops(state.nearby);
+      fitStops(state.nearby);
+    }
+  } else if (nav === "trip") {
+    renderTripPage();
+  } else {
+    renderFavoritesPage();
+  }
+  syncBackButton();
+  haptic();
 }
 
 /* ---------------- map ---------------- */
@@ -151,7 +217,7 @@ function initMap() {
     map = L.map(mapEl, {
       zoomControl: false,
       attributionControl: false,
-      preferCanvas: true,
+      preferCanvas: false,
       zoomSnap: 0.5,
     }).setView([CENTER.lat, CENTER.lon], 14);
 
@@ -171,19 +237,21 @@ function initMap() {
       typeof L.markerClusterGroup === "function"
         ? L.markerClusterGroup({
             showCoverageOnHover: false,
-            maxClusterRadius: 46,
+            maxClusterRadius: 30,
+            disableClusteringAtZoom: 16,
             spiderfyOnMaxZoom: true,
-            spiderfyDistanceMultiplier: 1.8,
+            spiderfyDistanceMultiplier: 1.6,
             iconCreateFunction: (cluster) =>
               L.divIcon({
                 className: "map-cluster-wrap",
                 html: `<div class="map-cluster">${cluster.getChildCount()}</div>`,
-                iconSize: [44, 44],
-                iconAnchor: [22, 22],
+                iconSize: [40, 40],
+                iconAnchor: [20, 20],
               }),
           })
         : L.layerGroup();
     stopLayer.addTo(map);
+    routeLayer = L.layerGroup().addTo(map);
     setTimeout(() => {
       try {
         map.invalidateSize();
@@ -246,11 +314,15 @@ function plotStops(stops = [], selectedId = null, { reveal = false } = {}) {
     seen.add(stop.id);
     const type = stop.types?.includes("tram") ? "tram" : "bus";
     const selected = stop.id === selectedId;
+    const order = Number.isFinite(stop.order) ? stop.order : null;
+    const content = order
+      ? `<span>${order}</span>`
+      : `<svg class="i"><use href="#i-${type}"></use></svg>`;
     const icon = L.divIcon({
       className: "map-pin-wrap",
-      html: `<div class="map-pin ${type}${selected ? " selected" : ""}"><svg class="i"><use href="#i-${type}"></use></svg></div>`,
-      iconSize: [38, 38],
-      iconAnchor: [19, 19],
+      html: `<div class="map-pin ${order ? "numbered" : type}${selected ? " selected" : ""}">${content}</div>`,
+      iconSize: order ? [32, 32] : [34, 34],
+      iconAnchor: order ? [16, 16] : [17, 17],
     });
     const marker = L.marker([stop.y, stop.x], { icon, keyboard: false }).addTo(stopLayer);
     marker.on("click", () => {
@@ -301,18 +373,24 @@ function drawUser() {
 }
 
 function fitStops(stops = []) {
-  if (!map || !stops.length) return;
-  const points = stops
+  if (!map || state.nav !== "map" || !stops.length) return;
+  const list = stops.slice(0, NEAREST_LIMIT);
+  const points = list
     .filter((stop) => Number.isFinite(stop.x) && Number.isFinite(stop.y))
     .map((stop) => [stop.y, stop.x]);
   if (state.user) points.push([state.user.lat, state.user.lon]);
   if (!points.length) return;
   const bounds = L.latLngBounds(points);
   if (!bounds.isValid()) return;
+  const sheetTop = sheet?.getBoundingClientRect().top ?? window.innerHeight * 0.5;
+  const topBottom = topChrome?.getBoundingClientRect().bottom ?? 0;
   try {
     map.fitBounds(bounds, {
-      paddingTopLeft: [26, 118],
-      paddingBottomRight: [26, Math.round(window.innerHeight * 0.6)],
+      paddingTopLeft: [28, Math.round(topBottom + 14)],
+      paddingBottomRight: [
+        28,
+        Math.max(120, Math.round(window.innerHeight - sheetTop + 18)),
+      ],
       maxZoom: 16,
       animate: true,
     });
@@ -332,26 +410,42 @@ function flyToStop(stop) {
 
 /* ---------------- ui wiring ---------------- */
 
+function updateStopPins() {
+  if (!map || !stopLayer || state.view !== "stop" || !state.stop) return;
+  if (state.sheetDetent === "medium") {
+    plotStops([state.stop], state.stop.id);
+  } else {
+    stopLayer.clearLayers();
+  }
+}
+
 function updateMapCredit() {
   if (!mapCredit || !sheet) return;
   const rect = sheet.getBoundingClientRect();
   mapCredit.style.bottom = `${Math.max(10, window.innerHeight - rect.top + 10)}px`;
 }
 
+function getSheetMetrics() {
+  const navTop = tabbar?.getBoundingClientRect().top ?? window.innerHeight;
+  const topBottom = topChrome?.getBoundingClientRect().bottom ?? 0;
+  const max = Math.max(240, Math.round(navTop - 10 - (topBottom + 8)));
+  const medium = Math.min(
+    max,
+    Math.max(260, Math.round(max * 0.62))
+  );
+  return { max, medium };
+}
+
 function setSheetDetent(detent, { animate = true } = {}) {
   const next = detent === "large" ? "large" : "medium";
   state.sheetDetent = next;
-  const height =
-    next === "large"
-      ? Math.round(window.innerHeight * SHEET_LARGE)
-      : Math.min(
-          Math.round(window.innerHeight * 0.6),
-          Math.max(340, Math.round(window.innerHeight * SHEET_MEDIUM))
-        );
+  const metrics = getSheetMetrics();
+  const height = next === "large" ? metrics.max : metrics.medium;
   if (!animate) sheet.style.transition = "none";
   sheet.style.height = `${height}px`;
   sheet.classList.toggle("large", next === "large");
   updateMapCredit();
+  updateStopPins();
   if (!animate) {
     requestAnimationFrame(() => {
       sheet.style.transition = "";
@@ -394,9 +488,9 @@ function initSheetDrag() {
     if (!dragging) return;
     const delta = startY - event.clientY;
     if (Math.abs(delta) > 3) moved = true;
-    const min = window.innerHeight * SHEET_MIN;
-    const max = window.innerHeight * SHEET_MAX;
-    const height = Math.max(min, Math.min(max, startHeight + delta));
+    const metrics = getSheetMetrics();
+    const min = Math.min(metrics.max, Math.max(230, window.innerHeight * SHEET_MIN));
+    const height = Math.max(min, Math.min(metrics.max, startHeight + delta));
     sheet.style.height = `${height}px`;
     updateMapCredit();
   };
@@ -423,9 +517,10 @@ function initSheetDrag() {
       }
       return;
     }
-    const ratio = sheet.getBoundingClientRect().height / window.innerHeight;
+    const metrics = getSheetMetrics();
+    const height = sheet.getBoundingClientRect().height;
     const detent =
-      Math.abs(ratio - SHEET_MEDIUM) <= Math.abs(ratio - SHEET_LARGE)
+      Math.abs(height - metrics.medium) <= Math.abs(height - metrics.max)
         ? "medium"
         : "large";
     setSheetDetent(detent);
@@ -439,6 +534,7 @@ function initSheetDrag() {
 }
 
 function bindUi() {
+  document.body.dataset.nav = "map";
   initSheetDrag();
   setSheetDetent("medium", { animate: false });
   if (typeof ResizeObserver === "function") {
@@ -446,7 +542,11 @@ function bindUi() {
   }
   window.addEventListener("resize", updateMapCredit);
   updateMapCredit();
-  searchBtn?.addEventListener("click", openSearch);
+  searchBtn?.addEventListener("click", () => openSearch("stop"));
+  tabbar?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-nav]");
+    if (button) switchNav(button.dataset.nav);
+  });
   locateBtn?.addEventListener("click", () => requestLocation());
   searchCancel?.addEventListener("click", closeSearch);
   searchClear?.addEventListener("click", () => {
@@ -471,12 +571,25 @@ function bindUi() {
   });
 
   sheetScroll?.addEventListener("click", onSheetClick);
+  tripScroll?.addEventListener("click", onTripClick);
+  favScroll?.addEventListener("click", onFavClick);
   searchResults?.addEventListener("click", (event) => {
+    if (event.target.closest("[data-use-location]")) {
+      state.trip.from = { mode: "location" };
+      closeSearch();
+      if (state.trip.to) runTripSearch();
+      else renderTripPage();
+      return;
+    }
     const card = event.target.closest("[data-stop]");
     if (!card) return;
+    const stop =
+      state.searchStops.find((item) => item.id === card.dataset.stop) ?? {
+        id: card.dataset.stop,
+        name: card.querySelector(".stop-name")?.textContent ?? "",
+      };
     haptic();
-    closeSearch();
-    openStop(card.dataset.stop);
+    handleSearchPick(stop);
   });
 
   linePanel?.addEventListener("click", (event) => {
@@ -496,7 +609,9 @@ function bindUi() {
     try {
       map?.invalidateSize();
     } catch {}
-    setSheetDetent(state.sheetDetent, { animate: false });
+    if (state.nav === "map") {
+      setSheetDetent(state.sheetDetent, { animate: false });
+    }
   });
 
   document.addEventListener("visibilitychange", () => {
@@ -508,12 +623,6 @@ function bindUi() {
 
 function onSheetClick(event) {
   const target = event.target;
-
-  const tabButton = target.closest("[data-tab]");
-  if (tabButton) {
-    switchTab(tabButton.dataset.tab);
-    return;
-  }
 
   const stopButton = target.closest("[data-stop]");
   if (stopButton) {
@@ -543,6 +652,10 @@ function onSheetClick(event) {
   }
   if (action === "retry") {
     retryNearby();
+    return;
+  }
+  if (action === "refresh-nearby") {
+    loadNearby({ fit: true });
     return;
   }
   if (action === "locate") {
@@ -581,31 +694,20 @@ function requestLocation({ silent = false } = {}) {
         lon: position.coords.longitude,
         accuracy: position.coords.accuracy,
       };
-      const distanceToCity = haversineMeters(
-        state.user.lat,
-        state.user.lon,
-        CENTER.lat,
-        CENTER.lon
-      );
-      if (!Number.isFinite(distanceToCity) || distanceToCity > 60000) {
-        state.user = null;
-        drawUser();
-        if (!silent) {
-          showToast("Jesteś poza Wrocławiem — pokazuję centrum Wrocławia");
-        }
-        loadNearby({ fit: true });
-        return;
-      }
       drawUser();
       if (state.warmTimer) {
         clearTimeout(state.warmTimer);
         state.warmTimer = null;
       }
-      if (state.view !== "stop") {
-        loadNearby({ fit: true });
-      } else {
-        const list = state.tab === "favs" ? state.favs : state.nearby;
-        plotStops(withSelected(list, state.stop), state.stop?.id ?? null);
+      if (state.nav === "map" && state.view === "stop") {
+        loadNearby({ fit: false });
+        plotStops(withSelected(state.nearby, state.stop), state.stop?.id ?? null);
+        haptic();
+        return;
+      }
+      loadNearby({ fit: state.nav === "map" && state.view !== "stop" });
+      if (state.nav === "trip" && state.trip.from.mode === "location") {
+        renderTripPage();
       }
       haptic();
     },
@@ -632,30 +734,40 @@ function requestLocation({ silent = false } = {}) {
 async function loadNearby({ fit = false } = {}) {
   const token = ++state.nearbyToken;
   const center = state.user ?? CENTER;
-  const url = `/api/nearby?lat=${encodeURIComponent(center.lat)}&lon=${encodeURIComponent(
-    center.lon
-  )}&limit=14`;
+  const url =
+    "/api/nearby?lat=" +
+    encodeURIComponent(center.lat) +
+    "&lon=" +
+    encodeURIComponent(center.lon) +
+    "&limit=" +
+    NEAREST_LIMIT;
 
   try {
     const data = await api(url);
     if (token !== state.nearbyToken) return;
-    state.nearby = Array.isArray(data.stops) ? data.stops : [];
+    state.nearby = (Array.isArray(data.stops) ? data.stops : [])
+      .slice(0, NEAREST_LIMIT)
+      .map((stop, index) => ({ ...stop, order: index + 1 }));
     state.indexProgress = null;
-    if (state.view !== "stop") {
-      if (state.tab === "nearby") renderList();
-      const list = state.tab === "favs" ? state.favs : state.nearby;
-      plotStops(list);
-      if (fit && state.tab === "nearby") fitStops(list);
+    if (state.nav !== "map") return;
+    if (state.view === "stop" && state.stop) {
+      updateStopPins();
+      return;
     }
+    renderList();
+    plotStops(state.nearby);
+    if (fit) fitStops(state.nearby);
   } catch (error) {
     if (token !== state.nearbyToken) return;
+    if (state.nav !== "map") return;
     if (error.status === 503) {
       state.indexProgress = error.data?.progress ?? null;
       if (error.data?.retryAfter > 120) {
         renderError(
-          `${error.data.error || "Jakdojade chwilowo ogranicza dostęp"} Odczekaj około ${Math.ceil(
-            error.data.retryAfter / 60
-          )} min.`
+          (error.data.error || "Jakdojade chwilowo ogranicza dostęp") +
+            " Odczekaj około " +
+            Math.ceil(error.data.retryAfter / 60) +
+            " min."
         );
         return;
       }
@@ -730,42 +842,11 @@ async function runSearch(query) {
   }
 }
 
-function renderSearchSuggestions() {
-  const local = state.nearby.slice(0, 8);
-  state.searchStops = local;
-  if (!local.length) {
-    searchResults.innerHTML = `
-      <div class="search-empty">
-        <svg class="i"><use href="#i-search"></use></svg>
-        <p>Wpisz nazwę przystanku, np. Rynek<br>albo Dworzec Główny.</p>
-      </div>`;
+function showList() {
+  if (state.nav !== "map") {
+    switchNav("map");
     return;
   }
-  searchResults.innerHTML = `
-    <div class="results-label">W pobliżu</div>
-    ${local.map(stopCard).join("")}`;
-}
-
-function switchTab(tab) {
-  if (tab !== "nearby" && tab !== "favs") return;
-  state.tab = tab;
-  state.view = "list";
-  state.stop = null;
-  state.stopToken += 1;
-  state.lineFilter = null;
-  state.stopError = null;
-  clearInterval(state.refreshTimer);
-  sheet.classList.remove("stop-mode");
-  renderList();
-  const list = tab === "favs" ? state.favs : state.nearby;
-  plotStops(list);
-  if (list.length) fitStops(list);
-  if (tab === "nearby" && !state.nearby.length) loadNearby({ fit: true });
-  syncBackButton();
-  haptic();
-}
-
-function showList() {
   state.view = "list";
   state.stop = null;
   state.departures = [];
@@ -777,10 +858,15 @@ function showList() {
   sheet.classList.remove("stop-mode");
   setSheetDetent("medium");
   renderList();
-  const list = state.tab === "favs" ? state.favs : state.nearby;
-  plotStops(list);
-  if (list.length) fitStops(list);
-  if (state.tab === "nearby" && !state.nearby.length) loadNearby({ fit: true });
+  plotStops(state.nearby);
+  if (!state.nearby.length) loadNearby({ fit: true });
+  else {
+    setTimeout(() => {
+      if (state.nav === "map" && state.view === "list") {
+        fitStops(state.nearby);
+      }
+    }, 360);
+  }
   syncBackButton();
 }
 
@@ -818,35 +904,86 @@ function renderError(message) {
     </div>`;
 }
 
+function quickAccessStops() {
+  const favorites = state.favs.slice(0, 5).map((stop) => ({ ...stop, quick: "fav" }));
+  const favoriteIds = new Set(favorites.map((stop) => stop.id));
+  const frequent = habitStopList(6, favoriteIds)
+    .slice(0, 3)
+    .map((stop) => ({ ...stop, quick: "freq" }));
+  return [...favorites, ...frequent].slice(0, 5);
+}
+
+function quickRailHtml(list) {
+  if (!list.length) return "";
+  return `
+    <div class="quick-block">
+      <div class="section-head"><span class="eyebrow">SZYBKO</span></div>
+      <div class="quick-rail">
+        ${list
+          .map(
+            (stop) => `
+              <button class="quick-chip" type="button" data-stop="${esc(stop.id)}">
+                <svg class="i"><use href="#i-${stop.quick === "fav" ? "star" : "clock"}"></use></svg>
+                ${esc(stop.name)}
+              </button>`
+          )
+          .join("")}
+      </div>
+    </div>`;
+}
+
 function renderList() {
-  const isFavs = state.tab === "favs";
-  const list = isFavs ? state.favs : state.nearby;
-  const originLabel = state.user ? "twoja lokalizacja" : "centrum Wrocławia";
-  const subtitle = isFavs
-    ? list.length
-      ? `${list.length} ${plural(list.length, "zapisany przystanek", "zapisane przystanki", "zapisanych przystanków")}`
-      : "Twoje zapisane przystanki"
-    : `${list.length} ${plural(list.length, "najbliższy przystanek", "najbliższe przystanki", "najbliższych przystanków")} · ${originLabel}`;
+  const list = state.nearby;
+  const quick = quickAccessStops();
+  const cityDistance = state.user
+    ? haversineMeters(state.user.lat, state.user.lon, CENTER.lat, CENTER.lon)
+    : null;
+  const nearest = list[0]?.distance;
+  const farthest = list[list.length - 1]?.distance;
+
+  let subtitle;
+  if (!list.length) {
+    subtitle = "Brak przystanków w pobliżu";
+  } else if (!state.user) {
+    subtitle = "Centrum Wrocławia · 5 najbliższych";
+  } else if (Number.isFinite(cityDistance) && cityDistance > 25000) {
+    subtitle = "Najbliższy przystanek " + fmtDistance(nearest) + " stąd";
+  } else {
+    subtitle = list.length + " najbliższych · do " + fmtDistance(farthest);
+  }
+
+  const farNotice =
+    Number.isFinite(cityDistance) && cityDistance > 25000
+      ? `
+        <div class="notice">
+          <svg class="i"><use href="#i-walk"></use></svg>
+          <span>Jesteś ${fmtDistance(cityDistance)} od centrum Wrocławia. Pokazuję najbliższe przystanki w mieście.</span>
+        </div>`
+      : "";
 
   sheetScroll.innerHTML = `
     <div class="sheet-head">
       <div>
         <div class="eyebrow">WROCŁAW</div>
-        <h1 class="sheet-title">Przystanki</h1>
+        <h1 class="sheet-title">W pobliżu</h1>
       </div>
-      <button class="round-btn small" type="button" data-act="locate" aria-label="Odśwież lokalizację">
-        <svg class="i"><use href="#i-locate"></use></svg>
+      <button class="icon-btn" type="button" data-act="refresh-nearby" aria-label="Odśwież przystanki">
+        <svg class="i"><use href="#i-refresh"></use></svg>
       </button>
     </div>
-    <div class="tabs" data-active="${isFavs ? "favs" : "nearby"}" role="tablist">
-      <span class="tabs-thumb" aria-hidden="true"></span>
-      <button type="button" role="tab" aria-selected="${!isFavs}" data-tab="nearby" class="${isFavs ? "" : "active"}">Blisko</button>
-      <button type="button" role="tab" aria-selected="${isFavs}" data-tab="favs" class="${isFavs ? "active" : ""}">Ulubione</button>
-    </div>
     <div class="sheet-sub">${esc(subtitle)}</div>
-    ${isFavs ? favoritesHtml(list) : stopListHtml(list)}`;
+    ${quickRailHtml(quick)}
+    ${farNotice}
+    ${
+      list.length
+        ? `<div class="stop-list">${list.map(stopCard).join("")}</div>`
+        : emptyState(
+            "i-cloud",
+            "Brak przystanków",
+            "Nie udało się znaleźć przystanków w pobliżu. Spróbuj odświeżyć lokalizację."
+          )
+    }`;
 }
-
 function stopListHtml(list) {
   if (!list.length) {
     return emptyState(
@@ -878,22 +1015,27 @@ function emptyState(icon, title, text) {
     </div>`;
 }
 
-function stopCard(stop) {
+function stopCard(stop, { preview = "", previewKey = "" } = {}) {
   const lines = Array.isArray(stop.lines) ? stop.lines : [];
   const badges = lines.slice(0, 4).map(lineBadge).join("");
   const more = lines.length > 4 ? `<span class="badge ghost">+${lines.length - 4}</span>` : "";
   const distance = stopDistance(stop);
-  const favorite = isFavorite(stop.id);
+  const favorite = isFavorite(stop);
+  const previewId = previewKey || stop.id;
 
   return `
     <button class="stop-card" type="button" data-stop="${esc(stop.id)}">
+      ${stop.order ? `<span class="stop-order">${stop.order}</span>` : ""}
       <div class="stop-card-main">
         <div class="stop-name">${esc(stop.name)}</div>
         <div class="stop-lines">${badges}${more}</div>
       </div>
       <div class="stop-card-side">
-        ${favorite ? '<svg class="i star-mini"><use href="#i-star"></use></svg>' : ""}
-        ${distance != null ? `<span class="dist">${fmtDistance(distance)}</span>` : ""}
+        <div class="stop-side-copy">
+          ${favorite ? '<svg class="i star-mini"><use href="#i-star"></use></svg>' : ""}
+          ${distance != null ? `<span class="dist">${fmtDistance(distance)}</span>` : ""}
+          <span class="stop-next" data-preview="${esc(previewId)}">${esc(preview)}</span>
+        </div>
         <svg class="i chev"><use href="#i-chev"></use></svg>
       </div>
     </button>`;
@@ -906,15 +1048,20 @@ function lineBadge(line) {
 
 /* ---------------- stop detail ---------------- */
 
-async function openStop(id) {
+async function openStop(id, { lineFilter = null } = {}) {
   if (!id) return;
   if (!searchOverlay.hidden) closeSearch();
   if (!lineOverlay.hidden) closeLine();
+  if (state.nav !== "map") switchNav("map");
 
   const known =
-    [...state.nearby, ...state.favs, ...state.searchStops].find(
-      (stop) => stop.id === id
-    ) ?? null;
+    [
+      ...state.nearby,
+      ...state.favs,
+      ...state.searchStops,
+      ...(state.trip.data?.origins ?? []),
+      ...(state.trip.data?.connections ?? []).map((connection) => connection.from),
+    ].find((stop) => stop.id === id) ?? null;
 
   state.view = "stop";
   state.stop = known ? { ...known } : null;
@@ -923,7 +1070,7 @@ async function openStop(id) {
   state.stopError = null;
   state.stopWarning = null;
   state.stopStale = false;
-  state.lineFilter = null;
+  state.lineFilter = lineFilter;
   state.lastStopId = id;
   state.stopToken += 1;
   const token = state.stopToken;
@@ -952,10 +1099,14 @@ async function openStop(id) {
     state.stopStale = Boolean(data.stale);
     state.lastUpdated = data.updatedAt ?? Date.now();
     state.loadingStop = false;
+    if (lineFilter && !(state.stop.lines ?? []).some((line) => line.id === lineFilter)) {
+      state.lineFilter = null;
+    }
+    migrateFavoriteStop(state.stop);
+    recordStopHabit(state.stop);
     renderStop();
     if (!known) flyToStop(state.stop);
-    const list = state.tab === "favs" ? state.favs : state.nearby;
-    plotStops(withSelected(list, state.stop), state.stop.id, { reveal: true });
+    updateStopPins();
     startAutoRefresh();
   } catch (error) {
     if (token !== state.stopToken) return;
@@ -969,6 +1120,22 @@ function withSelected(list, stop) {
   if (!stop) return list;
   if (list.some((item) => item.id === stop.id)) return list;
   return [...list, stop];
+}
+
+function centerActiveLine() {
+  if (!state.lineFilter) return;
+  requestAnimationFrame(() => {
+    const rail = sheetScroll.querySelector(".line-rail");
+    const chip = rail?.querySelector(".line-chip.active");
+    if (!rail || !chip) return;
+    const railRect = rail.getBoundingClientRect();
+    const chipRect = chip.getBoundingClientRect();
+    const left =
+      rail.scrollLeft +
+      (chipRect.left - railRect.left) -
+      (railRect.width - chipRect.width) / 2;
+    rail.scrollTo({ left, behavior: "smooth" });
+  });
 }
 
 function renderStop() {
@@ -1008,7 +1175,7 @@ function renderStop() {
   const metaParts = [typesLabel];
   if (distance != null) metaParts.push(fmtDistance(distance));
   metaParts.push(`${lines.length} ${plural(lines.length, "linia", "linie", "linii")}`);
-  const favorite = isFavorite(stop.id);
+  const favorite = isFavorite(stop);
 
   const chips = [
     `<button class="line-chip ${state.lineFilter ? "" : "active"}" type="button" data-line-filter="">Wszystkie</button>`,
@@ -1068,6 +1235,7 @@ function renderStop() {
     <p class="updated">${
       state.lastUpdated ? `Zaktualizowano ${fmtClock(state.lastUpdated)}` : ""
     }</p>`;
+  centerActiveLine();
 }
 
 function staleNoticeHtml() {
@@ -1158,7 +1326,8 @@ function setLineFilter(id) {
 function toggleFavorite() {
   const stop = state.stop;
   if (!stop) return;
-  const index = state.favs.findIndex((favorite) => favorite.id === stop.id);
+  const current = favoriteEntry(stop);
+  const index = current ? state.favs.indexOf(current) : -1;
   if (index >= 0) {
     state.favs.splice(index, 1);
     showToast("Usunięto z ulubionych");
@@ -1171,6 +1340,7 @@ function toggleFavorite() {
       types: stop.types ?? [],
       lines: stop.lines ?? [],
       codes: stop.codes ?? [],
+      aliases: stop.aliases ?? [stop.id],
     });
     state.favs = state.favs.slice(0, 40);
     showToast("Dodano do ulubionych");
@@ -1180,8 +1350,50 @@ function toggleFavorite() {
   haptic("medium");
 }
 
-function isFavorite(id) {
-  return state.favs.some((favorite) => favorite.id === id);
+function favoriteEntry(value) {
+  if (!value) return null;
+  const ids =
+    typeof value === "string"
+      ? [value]
+      : [value.id, ...(value.aliases ?? [])].filter(Boolean);
+  return (
+    state.favs.find(
+      (favorite) =>
+        ids.includes(favorite.id) ||
+        (favorite.aliases ?? []).some((alias) => ids.includes(alias))
+    ) ?? null
+  );
+}
+
+function isFavorite(value) {
+  return Boolean(favoriteEntry(value));
+}
+
+function migrateFavoriteStop(stop) {
+  if (!stop?.id) return;
+  const ids = new Set([stop.id, ...(stop.aliases ?? [])].filter(Boolean));
+  const favorite = state.favs.find(
+    (entry) =>
+      ids.has(entry.id) ||
+      (entry.aliases ?? []).some((alias) => ids.has(alias))
+  );
+  if (!favorite) return;
+  if (
+    favorite.id === stop.id &&
+    favorite.name === stop.name &&
+    Array.isArray(favorite.aliases)
+  ) {
+    return;
+  }
+  favorite.id = stop.id;
+  favorite.name = stop.name;
+  favorite.x = stop.x;
+  favorite.y = stop.y;
+  favorite.types = stop.types ?? [];
+  favorite.lines = stop.lines ?? [];
+  favorite.codes = stop.codes ?? [];
+  favorite.aliases = stop.aliases ?? [stop.id];
+  saveFavorites();
 }
 
 function startAutoRefresh() {
@@ -1272,12 +1484,27 @@ function tick() {
 
 /* ---------------- search overlay ---------------- */
 
-function openSearch() {
+function openSearch(mode = "stop") {
+  state.searchMode = mode;
   searchOverlay.hidden = false;
   searchInput.value = "";
   searchClear.hidden = true;
   state.searchToken += 1;
   state.searchStops = [];
+  if (searchSub) {
+    searchSub.textContent =
+      mode === "tripTo"
+        ? "Wybierz przystanek docelowy"
+        : mode === "tripFrom"
+          ? "Wybierz przystanek początkowy"
+          : "Przystanki MPK Wrocław — tramwaje i autobusy";
+  }
+  searchInput.placeholder =
+    mode === "tripTo"
+      ? "Dokąd jedziesz?"
+      : mode === "tripFrom"
+        ? "Skąd jedziesz?"
+        : "Nazwa przystanku";
   renderSearchSuggestions();
   syncBackButton();
   haptic();
@@ -1294,11 +1521,728 @@ function closeSearch() {
   syncBackButton();
 }
 
+function searchSuggestionCard(item) {
+  const lines = Array.isArray(item.lines) ? item.lines : [];
+  const badges = lines.slice(0, 3).map(lineBadge).join("");
+  const distance = stopDistance(item);
+  return `
+    <button class="stop-card" type="button" data-stop="${esc(item.id)}">
+      <div class="stop-card-main">
+        <div class="stop-name">${esc(item.name)}</div>
+        ${badges ? `<div class="stop-lines">${badges}</div>` : ""}
+      </div>
+      <div class="stop-card-side">
+        ${distance != null ? `<span class="dist">${fmtDistance(distance)}</span>` : ""}
+        <svg class="i chev"><use href="#i-chev"></use></svg>
+      </div>
+    </button>`;
+}
+
+function renderSearchSuggestions() {
+  if (state.searchMode === "tripFrom") {
+    const favorites = state.favs.slice(0, 4);
+    const favoriteIds = new Set(favorites.map((stop) => stop.id));
+    const frequent = habitStopList(5, favoriteIds).map((stop) => ({
+      ...stop,
+      lines: [],
+    }));
+    const list = [...favorites, ...frequent, ...state.nearby].filter(
+      (stop, index, items) => items.findIndex((item) => item.id === stop.id) === index
+    ).slice(0, 8);
+    state.searchStops = list;
+    searchResults.innerHTML = `
+      <button class="search-location" type="button" data-use-location>
+        <span class="search-location-icon"><svg class="i"><use href="#i-locate"></use></svg></span>
+        <span class="search-location-copy">
+          <strong>Moja lokalizacja</strong>
+          <small>5 najbliższych przystanków</small>
+        </span>
+        <svg class="i chev"><use href="#i-chev"></use></svg>
+      </button>
+      ${
+        list.length
+          ? `<div class="results-label">Twoje przystanki</div>${list
+              .map(searchSuggestionCard)
+              .join("")}`
+          : ""
+      }`;
+    return;
+  }
+
+  if (state.searchMode === "tripTo") {
+    const recent = recentDestinationList(6);
+    const favoriteIds = new Set();
+    const favorites = state.favs.filter((stop) => {
+      if (favoriteIds.has(stop.id)) return false;
+      favoriteIds.add(stop.id);
+      return true;
+    }).slice(0, 4);
+    const list = [...recent, ...favorites, ...state.nearby]
+      .filter(
+        (stop, index, items) =>
+          items.findIndex((item) => item.id === stop.id) === index
+      )
+      .slice(0, 8);
+    state.searchStops = list;
+    searchResults.innerHTML = list.length
+      ? `<div class="results-label">Ostatnio i ulubione</div>${list
+          .map(searchSuggestionCard)
+          .join("")}`
+      : `
+        <div class="search-empty">
+          <svg class="i"><use href="#i-search"></use></svg>
+          <p>Wpisz nazwę przystanku, np. Rynek<br>albo Dworzec Główny.</p>
+        </div>`;
+    return;
+  }
+
+  const local = state.nearby.slice(0, NEAREST_LIMIT);
+  state.searchStops = local;
+  if (!local.length) {
+    searchResults.innerHTML = `
+      <div class="search-empty">
+        <svg class="i"><use href="#i-search"></use></svg>
+        <p>Wpisz nazwę przystanku, np. Rynek<br>albo Dworzec Główny.</p>
+      </div>`;
+    return;
+  }
+  searchResults.innerHTML = `
+    <div class="results-label">W pobliżu</div>
+    ${local.map(searchSuggestionCard).join("")}`;
+}
+
+function handleSearchPick(stop) {
+  if (!stop?.id) return;
+  const mode = state.searchMode;
+  closeSearch();
+  if (mode === "tripTo") {
+    state.trip.to = stop;
+    recordTripHabit(stop, state.trip.from);
+    runTripSearch();
+    return;
+  }
+  if (mode === "tripFrom") {
+    state.trip.from = { mode: "stop", stop };
+    if (state.trip.to) runTripSearch();
+    else renderTripPage();
+    return;
+  }
+  openStop(stop.id);
+}
+/* ---------------- trip planner ---------------- */
+
+function tripOriginLabel() {
+  if (state.trip.from.mode === "stop") return state.trip.from.stop.name;
+  return state.user ? "Moja lokalizacja" : "Centrum Wrocławia";
+}
+
+function tripSuggestionChip(item, index, kind) {
+  return `
+    <button class="suggest-chip" type="button" data-trip-to="${index}">
+      <svg class="i"><use href="#i-${kind === "fav" ? "star" : "clock"}"></use></svg>
+      ${esc(item.name)}
+    </button>`;
+}
+
+function renderTripSuggestions() {
+  const time = timeDestinationList(3);
+  const recent = recentDestinationList(5);
+  const favorites = state.favs.slice(0, 4);
+  const used = new Set();
+  const timePicks = [];
+  for (const item of time) {
+    if (used.has(item.id)) continue;
+    used.add(item.id);
+    timePicks.push({ ...item, kind: "time" });
+  }
+  const recentPicks = [];
+  for (const item of recent) {
+    if (used.has(item.id)) continue;
+    used.add(item.id);
+    recentPicks.push({ ...item, kind: "recent" });
+  }
+  const favPicks = [];
+  for (const item of favorites) {
+    if (used.has(item.id)) continue;
+    used.add(item.id);
+    favPicks.push({ ...item, kind: "fav" });
+  }
+  state.trip.suggestions = [...timePicks, ...recentPicks, ...favPicks];
+
+  if (!timePicks.length && !recentPicks.length && !favPicks.length) {
+    return `
+      <div class="state-card">
+        <div class="state-icon"><svg class="i"><use href="#i-route"></use></svg></div>
+        <h2>Dokąd jedziesz?</h2>
+        <p>Wpisz nazwę przystanku. Sprawdzę, z których najbliższych przystanków dojedziesz tam bezpośrednio.</p>
+      </div>`;
+  }
+
+  const timeIndex = 0;
+  const recentIndex = timePicks.length;
+  const favIndex = timePicks.length + recentPicks.length;
+  return `
+    ${
+      timePicks.length
+        ? `<div class="section-block">
+            <div class="section-head"><span class="section-title">O tej porze</span></div>
+            <div class="suggest-list">
+              ${timePicks
+                .map((item, index) =>
+                  tripSuggestionChip(item, timeIndex + index, "recent")
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+    ${
+      recentPicks.length
+        ? `<div class="section-block">
+            <div class="section-head"><span class="section-title">Ostatnio</span></div>
+            <div class="suggest-list">
+              ${recentPicks
+                .map((item, index) =>
+                  tripSuggestionChip(item, recentIndex + index, "recent")
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+    ${
+      favPicks.length
+        ? `<div class="section-block">
+            <div class="section-head"><span class="section-title">Ulubione</span></div>
+            <div class="suggest-list">
+              ${favPicks
+                .map((item, index) =>
+                  tripSuggestionChip(item, favIndex + index, "fav")
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }`;
+}
+function tripTimePills(connection) {
+  if (!connection.departures.length) {
+    return `<span class="trip-times muted">${
+      connection.departuresLoaded === false ? "sprawdź odjazdy" : "brak najbliższych odjazdów"
+    }</span>`;
+  }
+  return `<div class="trip-times">${connection.departures
+    .map(
+      (departure, index) => `
+        <span class="time-pill${departure.live ? " live" : ""}">
+          ${index === 0 ? countdown(departure.at) : fmtTime(departure.at)}
+        </span>`
+    )
+    .join("")}</div>`;
+}
+
+function tripResultCard(connection, index) {
+  const type = connection.line.type === "tram" ? "tram" : "bus";
+  const walk = connection.from.walkMinutes;
+  const distance = connection.from.distance;
+  const access = [
+    distance != null ? fmtDistance(distance) : "",
+    walk != null ? `${walk} min pieszo` : "z tego przystanku",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const meta = `${connection.stops} ${plural(
+    connection.stops,
+    "przystanek",
+    "przystanki",
+    "przystanków"
+  )} · ~${connection.rideMinutes} min`;
+  return `
+    <button class="trip-result" type="button" data-trip-open="${index}">
+      <div class="trip-result-top">
+        <span class="dep-badge ${type}">${esc(connection.line.name)}</span>
+        <span class="trip-result-main">
+          <span class="trip-result-title">→ ${esc(connection.direction)}</span>
+          <span class="trip-result-sub">z przystanku ${esc(connection.from.name)}${access ? ` · ${access}` : ""}</span>
+        </span>
+        <svg class="i chev"><use href="#i-chev"></use></svg>
+      </div>
+      <div class="trip-result-bottom">
+        <span class="trip-result-meta">${meta}</span>
+        ${tripTimePills(connection)}
+      </div>
+    </button>`;
+}
+
+function renderTripResults() {
+  const data = state.trip.data;
+  if (!data) return "";
+  const connections = Array.isArray(data.connections) ? data.connections : [];
+  if (!connections.length) {
+    return `
+      <div class="state-card">
+        <div class="state-icon"><svg class="i"><use href="#i-route"></use></svg></div>
+        <h2>Brak bezpośredniego połączenia</h2>
+        <p>Żadna linia z najbliższych przystanków nie jedzie do „${esc(
+          data.to?.name || state.trip.to?.name || ""
+        )}”. Spróbuj wybrać inny cel albo przystanek początkowy.</p>
+        <button class="primary-btn" type="button" data-trip-act="dest">Zmień cel</button>
+      </div>
+      ${
+        data.origins?.length
+          ? `<div class="section-block">
+              <div class="section-head"><span class="section-title">Najbliższe przystanki</span></div>
+              <div class="origin-list">
+                ${data.origins
+                  .slice(0, 5)
+                  .map(
+                    (origin) => `
+                      <button class="origin-row" type="button" data-stop="${esc(origin.id)}">
+                        <span class="origin-name">${esc(origin.name)}</span>
+                        <span class="origin-meta">${fmtDistance(origin.distance)}</span>
+                      </button>`
+                  )
+                  .join("")}
+              </div>
+            </div>`
+          : ""
+      }`;
+  }
+
+  return `
+    <div class="trip-results-head">
+      <div class="eyebrow">BEZPOŚREDNIE POŁĄCZENIA</div>
+      <h2 class="trip-results-title">${esc(data.to?.name || state.trip.to?.name || "")}</h2>
+      <p class="trip-results-sub">${connections.length} ${plural(
+        connections.length,
+        "połączenie",
+        "połączenia",
+        "połączeń"
+      )} z ${
+        state.trip.from.mode === "stop"
+          ? "przystanku " + esc(state.trip.from.stop.name)
+          : "najbliższych przystanków"
+      }. Dotknij połączenia, żeby zobaczyć odjazdy.</p>
+    </div>
+    ${connections.slice(0, 8).map(tripResultCard).join("")}
+    ${
+      data.warning
+        ? `<div class="notice"><svg class="i"><use href="#i-cloud"></use></svg><span>${esc(
+            data.warning
+          )}</span></div>`
+        : ""
+    }`;
+}
+
+async function runTripSearch() {
+  const to = state.trip.to;
+  if (!to?.id) return;
+  const token = ++state.trip.token;
+  state.trip.loading = true;
+  state.trip.error = null;
+  state.trip.data = null;
+  renderTripPage();
+
+  const params = new URLSearchParams({ to: to.id });
+  if (state.trip.from.mode === "stop") {
+    params.set("from", state.trip.from.stop.id);
+  } else {
+    const center = state.user ?? CENTER;
+    params.set("lat", String(center.lat));
+    params.set("lon", String(center.lon));
+    params.set("limit", "10");
+  }
+
+  try {
+    const data = await api(`/api/trip?${params.toString()}`);
+    if (token !== state.trip.token) return;
+    state.trip.data = data;
+    state.trip.loading = false;
+    renderTripPage();
+    haptic();
+  } catch (error) {
+    if (token !== state.trip.token) return;
+    state.trip.loading = false;
+    state.trip.error = errorText(error);
+    renderTripPage();
+  }
+}
+
+function renderTripPage() {
+  const origin = tripOriginLabel();
+  const destination = state.trip.to?.name ?? "";
+  const content = state.trip.loading
+    ? `<div class="skeleton trip"></div><div class="skeleton trip"></div>`
+    : state.trip.error
+      ? `<div class="state-card">
+          <div class="state-icon"><svg class="i"><use href="#i-cloud"></use></svg></div>
+          <h2>Nie udało się sprawdzić połączeń</h2>
+          <p>${esc(state.trip.error)}</p>
+          <button class="primary-btn" type="button" data-trip-act="retry">Spróbuj ponownie</button>
+        </div>`
+      : state.trip.data
+        ? renderTripResults()
+        : renderTripSuggestions();
+
+  tripScroll.innerHTML = `
+    <div class="page-head">
+      <div class="eyebrow">WROCŁAW</div>
+      <h1 class="page-title">Dokąd?</h1>
+      <p class="page-sub">Wybierz cel. Sprawdzę, z których najbliższych przystanków dojedziesz tam bezpośrednio.</p>
+    </div>
+    <div class="trip-form">
+      <button class="trip-field" type="button" data-trip-act="origin">
+        <span class="trip-field-icon"><svg class="i"><use href="#i-locate"></use></svg></span>
+        <span class="trip-field-copy">
+          <span class="trip-label">Skąd</span>
+          <span class="trip-value">${esc(origin)}</span>
+        </span>
+        <svg class="i chev"><use href="#i-chev"></use></svg>
+      </button>
+      <button class="trip-field" type="button" data-trip-act="dest">
+        <span class="trip-field-icon"><svg class="i"><use href="#i-search"></use></svg></span>
+        <span class="trip-field-copy">
+          <span class="trip-label">Dokąd</span>
+          <span class="trip-value ${destination ? "" : "muted"}">${
+            destination ? esc(destination) : "Wybierz przystanek"
+          }</span>
+        </span>
+        <svg class="i chev"><use href="#i-chev"></use></svg>
+      </button>
+    </div>
+    ${content}`;
+}
+
+function openTripConnection(index) {
+  const connection = state.trip.data?.connections?.[index];
+  if (!connection) return;
+  recordTripHabit(state.trip.data?.to ?? state.trip.to, {
+    mode: "stop",
+    stop: connection.from,
+  });
+  switchNav("map");
+  setTimeout(() => {
+    openStop(connection.from.id, { lineFilter: connection.line.id });
+  }, 30);
+}
+
+function onTripClick(event) {
+  const target = event.target;
+  const action = target.closest("[data-trip-act]")?.dataset.tripAct;
+  if (action === "origin") {
+    openSearch("tripFrom");
+    return;
+  }
+  if (action === "dest") {
+    openSearch("tripTo");
+    return;
+  }
+  if (action === "retry") {
+    runTripSearch();
+    return;
+  }
+  const suggestion = target.closest("[data-trip-to]");
+  if (suggestion) {
+    const item = state.trip.suggestions?.[Number(suggestion.dataset.tripTo)];
+    if (!item) return;
+    state.trip.to = item;
+    recordTripHabit(item, state.trip.from);
+    runTripSearch();
+    return;
+  }
+  const connection = target.closest("[data-trip-open]");
+  if (connection) {
+    haptic();
+    openTripConnection(Number(connection.dataset.tripOpen));
+    return;
+  }
+  const stop = target.closest("[data-stop]");
+  if (stop) {
+    haptic();
+    switchNav("map");
+    setTimeout(() => openStop(stop.dataset.stop), 30);
+    return;
+  }
+  const navTo = target.closest("[data-nav-to]");
+  if (navTo) {
+    switchNav(navTo.dataset.navTo);
+  }
+}
+
+/* ---------------- favorites page ---------------- */
+
+function renderFavoritePreview(stop) {
+  return state.favPreviews[stop.id]?.label ?? "";
+}
+
+function favoriteCard(stop) {
+  return stopCard(stop, {
+    preview: renderFavoritePreview(stop),
+    previewKey: stop.id,
+  });
+}
+
+function renderFavoritesPage() {
+  const favorites = state.favs;
+  const favoriteIds = new Set(favorites.map((stop) => stop.id));
+  const frequent = habitStopList(6, favoriteIds);
+  const recent = recentStopList(4).filter((stop) => !favoriteIds.has(stop.id));
+
+  favScroll.innerHTML = `
+    <div class="page-head">
+      <div class="eyebrow">WROCŁAW</div>
+      <h1 class="page-title">Ulubione</h1>
+      <p class="page-sub">Twoje przystanki i skróty, które wybierasz najczęściej.</p>
+    </div>
+    ${
+      favorites.length
+        ? `<div class="section-block">
+            <div class="section-head"><span class="section-title">Przypięte</span></div>
+            <div class="fav-list">
+              ${favorites.map((stop) => favoriteCard(stop)).join("")}
+            </div>
+          </div>`
+        : `<div class="fav-empty">
+            <div class="state-icon"><svg class="i"><use href="#i-star"></use></svg></div>
+            <h2>Jeszcze pusto</h2>
+            <p>Otwórz przystanek na mapie i dotknij gwiazdki, żeby mieć go zawsze pod ręką.</p>
+            <button class="primary-btn" type="button" data-nav-to="map">Przejdź do mapy</button>
+          </div>`
+    }
+    ${
+      frequent.length
+        ? `<div class="section-block">
+            <div class="section-head"><span class="section-title">Często używane</span></div>
+            <div class="fav-list">
+              ${frequent.map((stop) => stopCard(stop)).join("")}
+            </div>
+          </div>`
+        : ""
+    }
+    ${
+      recent.length
+        ? `<div class="section-block">
+            <div class="section-head"><span class="section-title">Ostatnio</span></div>
+            <div class="suggest-list">
+              ${recent
+                .map(
+                  (stop) => `
+                    <button class="suggest-chip" type="button" data-stop="${esc(stop.id)}">
+                      <svg class="i"><use href="#i-clock"></use></svg>
+                      ${esc(stop.name)}
+                    </button>`
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }`;
+
+  loadFavoritePreviews();
+}
+
+async function loadFavoritePreviews() {
+  const token = ++state.favPreviewToken;
+  const favorites = state.favs.slice(0, 3);
+  const center = state.user ?? CENTER;
+  const now = Date.now();
+
+  await Promise.all(
+    favorites.map(async (stop) => {
+      const cached = state.favPreviews[stop.id];
+      if (cached && now - cached.savedAt < 60000) return;
+      try {
+        const data = await api(
+          `/api/stop?id=${encodeURIComponent(stop.id)}&lat=${center.lat}&lon=${center.lon}`
+        );
+        if (token !== state.favPreviewToken) return;
+        const departure = (data.departures ?? []).find((item) => item.at > Date.now());
+        state.favPreviews[stop.id] = departure
+          ? {
+              label: `${departure.line} · ${countdown(departure.at)}`,
+              savedAt: Date.now(),
+            }
+          : { label: "brak odjazdów", savedAt: Date.now() };
+      } catch {
+        if (token !== state.favPreviewToken) return;
+        state.favPreviews[stop.id] = {
+          label: "sprawdź odjazdy",
+          savedAt: Date.now(),
+        };
+      }
+      const node = favScroll.querySelector(
+        `[data-preview="${CSS.escape(stop.id)}"]`
+      );
+      if (node) node.textContent = state.favPreviews[stop.id]?.label ?? "";
+    })
+  );
+}
+
+function onFavClick(event) {
+  const navTo = event.target.closest("[data-nav-to]");
+  if (navTo) {
+    switchNav(navTo.dataset.navTo);
+    return;
+  }
+  const stop = event.target.closest("[data-stop]");
+  if (stop) {
+    haptic();
+    switchNav("map");
+    setTimeout(() => openStop(stop.dataset.stop), 30);
+  }
+}
+
+/* ---------------- habits / smart shortcuts ---------------- */
+
+function loadHabits() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HABITS_KEY) || "{}");
+    if (!Array.isArray(parsed.events)) return { events: [] };
+    return {
+      events: parsed.events
+        .filter((event) => event && typeof event.at === "number")
+        .slice(-200),
+    };
+  } catch {
+    return { events: [] };
+  }
+}
+
+function saveHabits() {
+  try {
+    localStorage.setItem(
+      HABITS_KEY,
+      JSON.stringify({ events: state.habits.events.slice(-200) })
+    );
+  } catch {}
+}
+
+function sameDayType(a, b) {
+  const weekend = (date) => date.getDay() === 0 || date.getDay() === 6;
+  return weekend(a) === weekend(b);
+}
+
+function habitWeight(at, now = Date.now()) {
+  const days = Math.max(0, (now - at) / 86400000);
+  const recency = Math.exp(-days / 21);
+  const eventDate = new Date(at);
+  const nowDate = new Date(now);
+  const minutes = eventDate.getHours() * 60 + eventDate.getMinutes();
+  const nowMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const distance = Math.min(
+    Math.abs(minutes - nowMinutes),
+    1440 - Math.abs(minutes - nowMinutes)
+  );
+  const timeBoost = sameDayType(eventDate, nowDate) && distance <= 120 ? 1.7 : 1;
+  return recency * timeBoost;
+}
+
+function recordHabit(event) {
+  if (!event || !event.at) return;
+  state.habits.events.push(event);
+  if (state.habits.events.length > 200) {
+    state.habits.events.splice(0, state.habits.events.length - 200);
+  }
+  saveHabits();
+}
+
+function recordStopHabit(stop) {
+  if (!stop?.id || !stop?.name) return;
+  recordHabit({ type: "stop", id: stop.id, name: stop.name, at: Date.now() });
+}
+
+function recordTripHabit(to, from = null) {
+  if (!to?.id || !to?.name) return;
+  const fromStop = from?.mode === "stop" ? from.stop : null;
+  recordHabit({
+    type: "trip",
+    toId: to.id,
+    toName: to.name,
+    fromId: fromStop?.id ?? null,
+    fromName: fromStop?.name ?? "Moja lokalizacja",
+    at: Date.now(),
+  });
+}
+
+function habitStopList(limit = 6, excludeIds = new Set()) {
+  const now = Date.now();
+  const scores = new Map();
+  const labels = new Map();
+  for (const event of state.habits.events) {
+    const items =
+      event.type === "trip"
+        ? [
+            { id: event.fromId, name: event.fromName, weight: 1.1 },
+            { id: event.toId, name: event.toName, weight: 1.25 },
+          ]
+        : [{ id: event.id, name: event.name, weight: 1 }];
+    for (const item of items) {
+      if (!item.id || !item.name || excludeIds.has(item.id)) continue;
+      if (!labels.has(item.id)) labels.set(item.id, item.name);
+      scores.set(
+        item.id,
+        (scores.get(item.id) ?? 0) + habitWeight(event.at, now) * item.weight
+      );
+    }
+  }
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([id, score]) => ({ id, name: labels.get(id), score }));
+}
+
+function recentStopList(limit = 5) {
+  const seen = new Set();
+  const result = [];
+  for (const event of [...state.habits.events].reverse()) {
+    if (event.type !== "stop" || !event.id || seen.has(event.id)) continue;
+    seen.add(event.id);
+    result.push({ id: event.id, name: event.name });
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+function recentDestinationList(limit = 5) {
+  const seen = new Set();
+  const result = [];
+  for (const event of [...state.habits.events].reverse()) {
+    if (event.type !== "trip" || !event.toId || seen.has(event.toId)) continue;
+    seen.add(event.toId);
+    result.push({ id: event.toId, name: event.toName, at: event.at });
+    if (result.length >= limit) break;
+  }
+  return result;
+}
+
+function timeDestinationList(limit = 3) {
+  const now = Date.now();
+  const current = new Date(now);
+  const seen = new Set();
+  const result = [];
+  for (const event of [...state.habits.events].reverse()) {
+    if (event.type !== "trip" || !event.toId || seen.has(event.toId)) continue;
+    const date = new Date(event.at);
+    if (!sameDayType(date, current)) continue;
+    const minutes = date.getHours() * 60 + date.getMinutes();
+    const nowMinutes = current.getHours() * 60 + current.getMinutes();
+    const distance = Math.min(
+      Math.abs(minutes - nowMinutes),
+      1440 - Math.abs(minutes - nowMinutes)
+    );
+    if (distance > 120) continue;
+    seen.add(event.toId);
+    result.push({ id: event.toId, name: event.toName, at: event.at });
+    if (result.length >= limit) break;
+  }
+  return result;
+}
 /* ---------------- line route ---------------- */
 
 async function openLine(lineId) {
   if (!lineId) return;
   lineOverlay.hidden = false;
+  if (routeLayer) routeLayer.clearLayers();
   linePanel.innerHTML = `
     <div class="line-loading">
       <div class="skeleton hero"></div>
@@ -1330,6 +2274,46 @@ async function openLine(lineId) {
         <button class="primary-btn" type="button" data-act="line-close">Zamknij</button>
       </div>`;
   }
+}
+
+function drawRouteOnMap(routeStops, type) {
+  if (!map || !routeLayer) return;
+  routeLayer.clearLayers();
+  const points = routeStops
+    .filter((stop) => Number.isFinite(stop.x) && Number.isFinite(stop.y))
+    .map((stop) => [stop.y, stop.x]);
+  if (points.length < 2) return;
+  const color = type === "tram" ? "#0a84ff" : "#ff9f0a";
+  const line = L.polyline(points, {
+    color,
+    weight: 6,
+    opacity: 0.9,
+    lineCap: "round",
+    lineJoin: "round",
+  }).addTo(routeLayer);
+  L.circleMarker(points[0], {
+    radius: 5,
+    color: "#ffffff",
+    weight: 2,
+    fillColor: color,
+    fillOpacity: 1,
+  }).addTo(routeLayer);
+  L.circleMarker(points[points.length - 1], {
+    radius: 5,
+    color: "#ffffff",
+    weight: 2,
+    fillColor: color,
+    fillOpacity: 1,
+  }).addTo(routeLayer);
+  const panelHeight = linePanel.getBoundingClientRect().height || window.innerHeight * 0.56;
+  try {
+    map.fitBounds(line.getBounds(), {
+      paddingTopLeft: [30, 92],
+      paddingBottomRight: [30, Math.round(panelHeight + 30)],
+      maxZoom: 15,
+      animate: true,
+    });
+  } catch {}
 }
 
 function renderLine() {
@@ -1403,12 +2387,15 @@ function renderLine() {
         )
         .join("")}
     </div>`;
+  drawRouteOnMap(routeStops, type);
 }
 
 function closeLine() {
   lineOverlay.hidden = true;
   linePanel.innerHTML = "";
   state.line = null;
+  if (routeLayer) routeLayer.clearLayers();
+  if (state.view === "stop" && state.stop) flyToStop(state.stop);
   syncBackButton();
 }
 

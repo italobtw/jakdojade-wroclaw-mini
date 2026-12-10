@@ -49,6 +49,29 @@
     <div id="sheetScroll" class="sheet-scroll"></div>
   </main>
 
+  <section id="tripPage" class="page" hidden>
+    <div id="tripScroll" class="page-scroll"></div>
+  </section>
+
+  <section id="favPage" class="page" hidden>
+    <div id="favScroll" class="page-scroll"></div>
+  </section>
+
+  <nav id="tabbar" class="tabbar" aria-label="Nawigacja">
+    <button class="nav-btn active" type="button" data-nav="map" aria-current="page">
+      <svg class="i"><use href="#i-map"></use></svg>
+      <span>Mapa</span>
+    </button>
+    <button class="nav-btn" type="button" data-nav="trip">
+      <svg class="i"><use href="#i-route"></use></svg>
+      <span>Dokąd</span>
+    </button>
+    <button class="nav-btn" type="button" data-nav="favs">
+      <svg class="i"><use href="#i-star"></use></svg>
+      <span>Ulubione</span>
+    </button>
+  </nav>
+
   <div id="searchOverlay" class="overlay overlay-search" hidden>
     <div class="search-head">
       <div class="search-field">
@@ -86,6 +109,10 @@
     <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.4 4.3 4.3 0 0 0 7 18Z"/></symbol>
     <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4.5" r="1.6"/><path d="m12.5 8-2 5 3 2 1 5M10.5 13l-2 3M12.5 8l3 2 2.5 1M15.5 15l2 4"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="m9 4.5-5 2v13l5-2 6 2 5-2v-13l-5 2-6-2Z"/><path d="M9 4.5v13M15 6.5v13"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8.2 18c4.5 0 2-9 7.6-9"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 7h11l-3-3M17 17H6l3 3"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6.5 10.5 12 5l5.5 5.5"/></symbol>
   </svg>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>

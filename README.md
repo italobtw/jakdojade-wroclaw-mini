@@ -8,15 +8,18 @@ Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań
 
 ## Co potrafi
 
-- Najbliższe przystanki z lokalizacji (albo centrum Wrocławia, jeśli lokalizacja jest wyłączona).
-- Mapa z przystankami i klastrami (Leaflet + Esri Light Gray, bez klucza API); klastry rozdzielają się przy przybliżaniu, a nachodzące przystanki można rozsunąć (spiderfy).
+- Dolna nawigacja: **Mapa**, **Dokąd**, **Ulubione**; mapa jest stroną główną.
+- Najbliższe **5 przystanków** z lokalizacji, numerowanych na mapie i liście; automatyczny zoom, także poza centrum Wrocławia.
+- Klastrowanie nachodzących pinów, żeby dalekie przystanki nie zlewały się w jeden punkt.
 - Wyszukiwarka przystanków po nazwie.
+- **Dokąd**: wybierasz cel i widzisz bezpośrednie połączenia z najbliższych przystanków (linia, kierunek, przystanek wejścia, czas jazdy i najbliższe odjazdy). Możesz też ustawić konkretny przystanek początkowy.
+- Podpowiedzi **O tej porze**, **Ostatnio** i **Ulubione** na podstawie lokalnej historii (bez wysyłania jej na serwer).
 - Odjazdy z czasem rzeczywistym, kierunkiem, informacją o niskopodłogowym taborze i podglądem „na żywo”.
-- Filtr linii na przystanku — wybierasz tramwaj/autobus i widzisz tylko jego odjazdy.
-- Trasa wybranej linii w obu kierunkach z podświetlonym aktualnym przystankiem.
-- Ulubione przystanki (localStorage).
+- Filtr linii na przystanku; trasa linii w obu kierunkach z **polilinią na mapie**.
+- Ulubione przystanki z podglądem najbliższego odjazdu (localStorage).
 - Automatyczne odświeżanie odjazdów co 25 s.
 - Odporność na chwilowe limity API: ostatnie znane odjazdy z cache + czytelny komunikat.
+- Interfejs bez rozmywania tła: pełne, czytelne powierzchnie i duże promienie.
 
 ## Szybki start (przeglądarka)
 
