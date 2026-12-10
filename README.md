@@ -9,19 +9,18 @@ Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań
 ## Co potrafi
 
 - Dolna nawigacja: **Mapa**, **Dokąd**, **Ulubione**; mapa jest stroną główną.
-- Najbliższe **5 przystanków** z lokalizacji, numerowanych na mapie i liście; automatyczny zoom.
-- Przy oddalaniu mapa pokazuje **wszystkie przystanki w widoku** (klastry), a numery 1–5 wracają przy bliższym zoomie.
-- Poza Wrocławiem lub przy zbyt dużym dystansie appka pokazuje centrum miasta — bez wyświetlania kilometrów i bez udawania „najbliższych”.
-- Wyszukiwarka przystanków po nazwie otwiera się od razu z fokusem i ma ten sam styl co pasek na mapie.
-- **Dokąd**: wybierasz cel i widzisz bezpośrednie połączenia z najbliższych przystanków (linia, kierunek, przystanek wejścia, czas jazdy i najbliższe odjazdy). Możesz też ustawić konkretny przystanek początkowy.
-- Podpowiedzi **O tej porze**, **Ostatnio** i **Ulubione** na podstawie lokalnej historii (bez wysyłania jej na serwer).
-- Odjazdy z czasem rzeczywistym, kierunkiem, informacją o niskopodłogowym taborze i podglądem „na żywo”.
-- Filtr linii na przystanku; trasa linii w obu kierunkach z **polilinią na mapie**.
-- Ulubione przystanki z podglądem najbliższego odjazdu (localStorage).
-- Automatyczne odświeżanie odjazdów co 25 s.
-- Odporność na chwilowe limity API: ostatnie znane odjazdy z cache + czytelny komunikat.
-- Interfejs bez rozmywania tła: pełne, czytelne powierzchnie i duże promienie.
-- Stała atrybucja mapy w panelu (© Esri, pełna lista po dotknięciu) — nic nie przeskakuje przez swipe bar.
+- Zawsze widoczna pozycja użytkownika — także wtedy, gdy w promieniu 3 km nie ma przystanków. Bez sztucznego centrum Wrocławia i bez wymyślonych dystansów.
+- Najbliższe **5 przystanków** z lokalizacji; automatyczny zoom i ikony tramwaj/bus (bez numerków).
+- Przy oddalaniu mapa pokazuje **wszystkie przystanki w widoku** jako klastry/kropki; przy bliższym zoomie wracają najbliższe przystanki.
+- Wyszukiwarka to **jeden i ten sam input** na mapie i w trybie szukania — od razu z fokusem, bez przeskoku na inne pole.
+- **Dokąd**: prawdziwy planer Jakdojade z przesiadkami; trasa door-to-door, linie, kierunki, przystanki, czasy, przesiadki i spacery.
+- Możesz ustawić konkretny przystanek początkowy; przy braku przystanków w pobliżu aplikacja poprosi o wybór startu.
+- Podpowiedzi **O tej porze**, **Ostatnio** i **Ulubione** z lokalnej historii.
+- Odjazdy live, filtr linii, trasa linii z **polilinią na mapie**.
+- Ulubione z podglądem najbliższego odjazdu; automatyczne odświeżanie co 25 s.
+- Solidne, czytelne powierzchnie bez backdrop-filter i bez pływającej atrybucji mapy.
+
+Architektura i decyzja o braku frameworka: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Szybki start (przeglądarka)
 
