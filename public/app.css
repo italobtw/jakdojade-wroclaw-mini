@@ -244,6 +244,23 @@ button {
   transform: scale(1.08);
 }
 
+.map-dot-wrap {
+  background: transparent;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--label);
+  opacity: 0.7;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
 .map-cluster {
   width: 40px;
   height: 40px;
@@ -295,42 +312,17 @@ button {
   left: 12px;
   right: 12px;
   z-index: 40;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
-.top-row {
+.search-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0 4px;
-  min-height: 34px;
+  gap: 8px;
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  color: var(--label);
-}
-
-.brand-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--label);
-}
-
-.brand-tag {
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  color: var(--secondary);
+.top .round-btn {
+  width: 50px;
+  height: 50px;
 }
 
 .round-btn {
@@ -364,6 +356,8 @@ button {
 .search-pill {
   height: 50px;
   border-radius: 999px;
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -388,14 +382,6 @@ button {
   font-weight: 500;
   letter-spacing: -0.015em;
   color: var(--label);
-}
-
-.search-hint {
-  margin-left: auto;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--tertiary);
-  white-space: nowrap;
 }
 
 /* ---------- sheet ---------- */
@@ -485,11 +471,28 @@ button {
   letter-spacing: -0.04em;
 }
 
-.sheet-sub {
+.sheet-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   padding: 0 4px 10px;
+}
+
+.sheet-sub {
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 400;
   color: var(--secondary);
+}
+
+.map-attrib-btn {
+  flex: 0 0 auto;
+  padding: 2px 0;
+  font-size: 8.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--tertiary);
 }
 
 /* ---------- segmented tabs ---------- */
@@ -1112,7 +1115,7 @@ button {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .search-field {
@@ -1121,14 +1124,15 @@ button {
   height: 50px;
   padding: 0 16px;
   border-radius: 999px;
-  background: var(--fill-2);
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
   display: flex;
   align-items: center;
   gap: 9px;
 }
 
 .search-field .i {
-  color: var(--secondary);
+  color: var(--label);
   width: 18px;
   height: 18px;
 }
@@ -2014,11 +2018,6 @@ body[data-nav="favs"] .map-credit {
 /* ---------- responsive ---------- */
 
 @media (max-width: 380px) {
-  .search-hint,
-  .brand-tag {
-    display: none;
-  }
-
   .sheet-title {
     font-size: 23px;
   }

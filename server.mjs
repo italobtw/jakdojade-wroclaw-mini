@@ -335,6 +335,27 @@ async function handleApi(req, res, url) {
     return;
   }
 
+  if (pathname === "/api/map-stops") {
+    if (!index.ready) {
+      sendJson(res, 503, {
+        error: "Indeks przystanków się buduje",
+        warming: true,
+        progress: index.progress,
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      stops: index.stops.map((stop) => ({
+        id: stop.id,
+        name: stop.name,
+        x: stop.x,
+        y: stop.y,
+        types: stop.types,
+      })),
+    });
+    return;
+  }
+
   if (pathname === "/api/nearby") {
     const lat = parseNumber(url.searchParams.get("lat"), CITY_CENTER.lat);
     const lon = parseNumber(url.searchParams.get("lon"), CITY_CENTER.lon);

@@ -27,21 +27,15 @@
   <div class="veil" aria-hidden="true"></div>
 
   <header class="top">
-    <div class="top-row">
-      <div class="brand">
-        <span class="brand-dot"></span>
-        <span class="brand-name">Wrocław</span>
-        <span class="brand-tag">komunikacja</span>
-      </div>
+    <div class="search-row">
+      <button id="searchBtn" class="search-pill" type="button">
+        <svg class="i"><use href="#i-search"></use></svg>
+        <span class="search-placeholder">Szukaj przystanku</span>
+      </button>
       <button id="locateBtn" class="round-btn" type="button" aria-label="Moja lokalizacja">
         <svg class="i"><use href="#i-locate"></use></svg>
       </button>
     </div>
-    <button id="searchBtn" class="search-pill" type="button">
-      <svg class="i"><use href="#i-search"></use></svg>
-      <span class="search-placeholder">Szukaj przystanku</span>
-      <span class="search-hint">Rynek, Dworzec…</span>
-    </button>
   </header>
 
   <main id="sheet" class="sheet" aria-live="polite">
@@ -84,7 +78,6 @@
       <button id="searchCancel" class="text-btn" type="button">Anuluj</button>
     </div>
     <div class="search-scroll">
-      <div class="search-sub">Przystanki MPK Wrocław — tramwaje i autobusy</div>
       <div id="searchResults" class="search-results"></div>
     </div>
   </div>
@@ -94,7 +87,6 @@
   </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
-  <div class="map-credit">© Esri · HERE · Garmin · OSM</div>
 
   <svg width="0" height="0" class="sprite" aria-hidden="true">
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>

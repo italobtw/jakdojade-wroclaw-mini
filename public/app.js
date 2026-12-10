@@ -8,7 +8,7 @@ const FAV_KEY = "jd.favs.v2";
 const HABITS_KEY = "jd.habits.v1";
 const REFRESH_MS = 25000;
 const NEAREST_LIMIT = 5;
-const SHEET_MEDIUM = 0.46;
+const NEARBY_MAX_METERS = 3000;
 const SHEET_MIN = 0.26;
 
 const mapEl = document.getElementById("map");
@@ -35,6 +35,7 @@ const mapCredit = document.querySelector(".map-credit");
 
 let map = null;
 let stopLayer = null;
+let overviewLayer = null;
 let routeLayer = null;
 let userLayer = null;
 let mapLightLayer = null;
@@ -48,6 +49,10 @@ const state = {
   sheetDetent: "medium",
   user: null,
   nearby: [],
+  nearbyMode: "city",
+  locationFar: false,
+  mapStops: [],
+  mapStopsLoaded: false,
   favs: loadFavorites(),
   habits: loadHabits(),
   searchMode: "stop",
@@ -194,10 +199,11 @@ function switchNav(nav) {
     if (state.view === "stop") {
       setSheetDetent("large", { animate: false });
       renderStop();
+      updateMapMode();
     } else {
       setSheetDetent("medium", { animate: false });
       renderList();
-      plotStops(state.nearby);
+      updateMapMode();
       fitStops(state.nearby);
     }
   } else if (nav === "trip") {
@@ -233,25 +239,28 @@ function initMap() {
     const initialTheme =
       document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     (initialTheme === "dark" ? mapDarkLayer : mapLightLayer).addTo(map);
-    stopLayer =
+    overviewLayer =
       typeof L.markerClusterGroup === "function"
         ? L.markerClusterGroup({
             showCoverageOnHover: false,
-            maxClusterRadius: 30,
+            maxClusterRadius: 52,
             disableClusteringAtZoom: 16,
-            spiderfyOnMaxZoom: true,
-            spiderfyDistanceMultiplier: 1.6,
+            spiderfyOnMaxZoom: false,
+            zoomToBoundsOnClick: true,
             iconCreateFunction: (cluster) =>
               L.divIcon({
                 className: "map-cluster-wrap",
                 html: `<div class="map-cluster">${cluster.getChildCount()}</div>`,
-                iconSize: [40, 40],
-                iconAnchor: [20, 20],
+                iconSize: [38, 38],
+                iconAnchor: [19, 19],
               }),
           })
         : L.layerGroup();
+    overviewLayer.addTo(map);
+    stopLayer = L.layerGroup();
     stopLayer.addTo(map);
     routeLayer = L.layerGroup().addTo(map);
+    map.on("zoomend moveend", scheduleMapMode);
     setTimeout(() => {
       try {
         map.invalidateSize();
@@ -324,7 +333,11 @@ function plotStops(stops = [], selectedId = null, { reveal = false } = {}) {
       iconSize: order ? [32, 32] : [34, 34],
       iconAnchor: order ? [16, 16] : [17, 17],
     });
-    const marker = L.marker([stop.y, stop.x], { icon, keyboard: false }).addTo(stopLayer);
+    const marker = L.marker([stop.y, stop.x], {
+      icon,
+      keyboard: false,
+      zIndexOffset: 1000,
+    }).addTo(stopLayer);
     marker.on("click", () => {
       haptic();
       openStop(stop.id);
@@ -372,13 +385,97 @@ function drawUser() {
   }).addTo(userLayer);
 }
 
+function syncUserLayer() {
+  if (!map) return;
+  if (state.user && state.nearbyMode === "nearby") {
+    drawUser();
+  } else if (userLayer) {
+    userLayer.remove();
+    userLayer = null;
+  }
+}
+
+let mapModeTimer = null;
+
+function scheduleMapMode() {
+  clearTimeout(mapModeTimer);
+  mapModeTimer = setTimeout(updateMapMode, 120);
+}
+
+async function loadMapStops() {
+  if (state.mapStopsLoaded) return;
+  try {
+    const data = await api("/api/map-stops");
+    state.mapStops = Array.isArray(data.stops) ? data.stops : [];
+    state.mapStopsLoaded = true;
+    updateMapMode();
+  } catch {
+    state.mapStopsLoaded = false;
+  }
+}
+
+function renderOverview() {
+  if (!map || !overviewLayer || !state.mapStopsLoaded) return;
+  const zoom = map.getZoom();
+  const bounds = map.getBounds().pad(0.06);
+  const nearestIds =
+    zoom >= 14 ? new Set(state.nearby.map((stop) => stop.id)) : null;
+  const dotIcon = L.divIcon({
+    className: "map-dot-wrap",
+    html: '<div class="map-dot"></div>',
+    iconSize: [20, 20],
+    iconAnchor: [10, 10],
+  });
+  const markers = [];
+  for (const stop of state.mapStops) {
+    if (!Number.isFinite(stop.x) || !Number.isFinite(stop.y)) continue;
+    if (nearestIds && nearestIds.has(stop.id)) continue;
+    if (!bounds.contains([stop.y, stop.x])) continue;
+    const marker = L.marker([stop.y, stop.x], {
+      icon: dotIcon,
+      keyboard: false,
+      zIndexOffset: 0,
+    });
+    marker.on("click", () => openStop(stop.id));
+    markers.push(marker);
+  }
+  overviewLayer.clearLayers();
+  if (markers.length) {
+    if (typeof overviewLayer.addLayers === "function") {
+      overviewLayer.addLayers(markers);
+    } else {
+      for (const marker of markers) overviewLayer.addLayer(marker);
+    }
+  }
+}
+
+function updateMapMode() {
+  if (!map || state.nav !== "map") return;
+  if (state.view === "stop" || !lineOverlay.hidden) {
+    if (overviewLayer) overviewLayer.clearLayers();
+    return;
+  }
+  const zoom = map.getZoom();
+  if (!state.mapStopsLoaded) {
+    plotStops(state.nearby);
+    return;
+  }
+  renderOverview();
+  if (zoom >= 14) {
+    plotStops(state.nearby);
+  } else if (stopLayer) {
+    stopLayer.clearLayers();
+  }
+}
 function fitStops(stops = []) {
   if (!map || state.nav !== "map" || !stops.length) return;
   const list = stops.slice(0, NEAREST_LIMIT);
   const points = list
     .filter((stop) => Number.isFinite(stop.x) && Number.isFinite(stop.y))
     .map((stop) => [stop.y, stop.x]);
-  if (state.user) points.push([state.user.lat, state.user.lon]);
+  if (state.user && state.nearbyMode === "nearby") {
+    points.push([state.user.lat, state.user.lon]);
+  }
   if (!points.length) return;
   const bounds = L.latLngBounds(points);
   if (!bounds.isValid()) return;
@@ -542,7 +639,13 @@ function bindUi() {
   }
   window.addEventListener("resize", updateMapCredit);
   updateMapCredit();
-  searchBtn?.addEventListener("click", () => openSearch("stop"));
+  searchBtn?.addEventListener("pointerdown", () => {
+    if (searchOverlay.hidden) openSearch("stop");
+  });
+  searchBtn?.addEventListener("click", () => {
+    if (searchOverlay.hidden) openSearch("stop");
+    else searchInput.focus({ preventScroll: true });
+  });
   tabbar?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-nav]");
     if (button) switchNav(button.dataset.nav);
@@ -658,6 +761,10 @@ function onSheetClick(event) {
     loadNearby({ fit: true });
     return;
   }
+  if (action === "map-info") {
+    showToast("Mapa: © Esri · HERE · Garmin · OSM");
+    return;
+  }
   if (action === "locate") {
     requestLocation();
     return;
@@ -694,22 +801,21 @@ function requestLocation({ silent = false } = {}) {
         lon: position.coords.longitude,
         accuracy: position.coords.accuracy,
       };
-      drawUser();
       if (state.warmTimer) {
         clearTimeout(state.warmTimer);
         state.warmTimer = null;
       }
-      if (state.nav === "map" && state.view === "stop") {
-        loadNearby({ fit: false });
-        plotStops(withSelected(state.nearby, state.stop), state.stop?.id ?? null);
+      loadNearby({
+        fit: state.nav === "map" && state.view !== "stop",
+      }).then(() => {
+        if (state.nav === "trip" && state.trip.from.mode === "location") {
+          renderTripPage();
+        }
+        if (!silent && state.locationFar) {
+          showToast("Poza Wrocławiem — pokazuję centrum");
+        }
         haptic();
-        return;
-      }
-      loadNearby({ fit: state.nav === "map" && state.view !== "stop" });
-      if (state.nav === "trip" && state.trip.from.mode === "location") {
-        renderTripPage();
-      }
-      haptic();
+      });
     },
     (error) => {
       state.locating = false;
@@ -733,29 +839,51 @@ function requestLocation({ silent = false } = {}) {
 
 async function loadNearby({ fit = false } = {}) {
   const token = ++state.nearbyToken;
-  const center = state.user ?? CENTER;
-  const url =
-    "/api/nearby?lat=" +
-    encodeURIComponent(center.lat) +
-    "&lon=" +
-    encodeURIComponent(center.lon) +
-    "&limit=" +
-    NEAREST_LIMIT;
+  const fetchStops = async (lat, lon) => {
+    const url =
+      "/api/nearby?lat=" +
+      encodeURIComponent(lat) +
+      "&lon=" +
+      encodeURIComponent(lon) +
+      "&limit=" +
+      NEAREST_LIMIT;
+    const data = await api(url);
+    return Array.isArray(data.stops) ? data.stops : [];
+  };
 
   try {
-    const data = await api(url);
+    let stops = [];
+    let mode = "city";
+    if (state.user) {
+      stops = await fetchStops(state.user.lat, state.user.lon);
+      if (token !== state.nearbyToken) return;
+      const nearest = stops[0]?.distance;
+      if (Number.isFinite(nearest) && nearest <= NEARBY_MAX_METERS) {
+        mode = "nearby";
+      } else {
+        stops = await fetchStops(CENTER.lat, CENTER.lon);
+      }
+    } else {
+      stops = await fetchStops(CENTER.lat, CENTER.lon);
+    }
     if (token !== state.nearbyToken) return;
-    state.nearby = (Array.isArray(data.stops) ? data.stops : [])
+
+    state.nearbyMode = mode;
+    state.locationFar = mode === "city" && Boolean(state.user);
+    state.nearby = stops
       .slice(0, NEAREST_LIMIT)
       .map((stop, index) => ({ ...stop, order: index + 1 }));
     state.indexProgress = null;
+    syncUserLayer();
+    if (!state.mapStopsLoaded) loadMapStops();
+
     if (state.nav !== "map") return;
     if (state.view === "stop" && state.stop) {
       updateStopPins();
       return;
     }
     renderList();
-    plotStops(state.nearby);
+    updateMapMode();
     if (fit) fitStops(state.nearby);
   } catch (error) {
     if (token !== state.nearbyToken) return;
@@ -783,7 +911,6 @@ async function loadNearby({ fit = false } = {}) {
     renderError(errorText(error));
   }
 }
-
 function retryNearby() {
   if (state.warmTimer) {
     clearTimeout(state.warmTimer);
@@ -858,7 +985,7 @@ function showList() {
   sheet.classList.remove("stop-mode");
   setSheetDetent("medium");
   renderList();
-  plotStops(state.nearby);
+  updateMapMode();
   if (!state.nearby.length) loadNearby({ fit: true });
   else {
     setTimeout(() => {
@@ -935,52 +1062,41 @@ function quickRailHtml(list) {
 function renderList() {
   const list = state.nearby;
   const quick = quickAccessStops();
-  const cityDistance = state.user
-    ? haversineMeters(state.user.lat, state.user.lon, CENTER.lat, CENTER.lon)
-    : null;
-  const nearest = list[0]?.distance;
   const farthest = list[list.length - 1]?.distance;
 
   let subtitle;
   if (!list.length) {
     subtitle = "Brak przystanków w pobliżu";
-  } else if (!state.user) {
-    subtitle = "Centrum Wrocławia · 5 najbliższych";
-  } else if (Number.isFinite(cityDistance) && cityDistance > 25000) {
-    subtitle = "Najbliższy przystanek " + fmtDistance(nearest) + " stąd";
+  } else if (state.nearbyMode === "city") {
+    subtitle = "Centrum · " + list.length + " najbliższych";
   } else {
-    subtitle = list.length + " najbliższych · do " + fmtDistance(farthest);
+    subtitle =
+      list.length +
+      " najbliższych" +
+      (Number.isFinite(farthest) ? " · do " + fmtDistance(farthest) : "");
   }
 
-  const farNotice =
-    Number.isFinite(cityDistance) && cityDistance > 25000
-      ? `
-        <div class="notice">
-          <svg class="i"><use href="#i-walk"></use></svg>
-          <span>Jesteś ${fmtDistance(cityDistance)} od centrum Wrocławia. Pokazuję najbliższe przystanki w mieście.</span>
-        </div>`
-      : "";
+  const title = state.nearbyMode === "nearby" ? "W pobliżu" : "Wrocław";
 
   sheetScroll.innerHTML = `
     <div class="sheet-head">
-      <div>
-        <div class="eyebrow">WROCŁAW</div>
-        <h1 class="sheet-title">W pobliżu</h1>
-      </div>
+      <h1 class="sheet-title">${esc(title)}</h1>
       <button class="icon-btn" type="button" data-act="refresh-nearby" aria-label="Odśwież przystanki">
         <svg class="i"><use href="#i-refresh"></use></svg>
       </button>
     </div>
-    <div class="sheet-sub">${esc(subtitle)}</div>
+    <div class="sheet-sub-row">
+      <div class="sheet-sub">${esc(subtitle)}</div>
+      <button class="map-attrib-btn" type="button" data-act="map-info" aria-label="Źródła mapy">© Esri</button>
+    </div>
     ${quickRailHtml(quick)}
-    ${farNotice}
     ${
       list.length
         ? `<div class="stop-list">${list.map(stopCard).join("")}</div>`
         : emptyState(
             "i-cloud",
             "Brak przystanków",
-            "Nie udało się znaleźć przystanków w pobliżu. Spróbuj odświeżyć lokalizację."
+            "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
           )
     }`;
 }
@@ -1078,6 +1194,7 @@ async function openStop(id, { lineFilter = null } = {}) {
   sheet.classList.add("stop-mode");
   setSheetDetent("large");
   renderStop();
+  updateMapMode();
   sheetScroll.scrollTop = 0;
   syncBackButton();
   haptic();
@@ -1504,11 +1621,11 @@ function openSearch(mode = "stop") {
       ? "Dokąd jedziesz?"
       : mode === "tripFrom"
         ? "Skąd jedziesz?"
-        : "Nazwa przystanku";
+        : "Szukaj przystanku";
   renderSearchSuggestions();
   syncBackButton();
   haptic();
-  setTimeout(() => searchInput.focus(), 60);
+  searchInput.focus({ preventScroll: true });
 }
 
 function closeSearch() {
@@ -1540,6 +1657,9 @@ function searchSuggestionCard(item) {
 
 function renderSearchSuggestions() {
   if (state.searchMode === "tripFrom") {
+    const useCenter = state.locationFar || !state.user;
+    const originName = useCenter ? "Centrum Wrocławia" : "Moja lokalizacja";
+    const originHint = useCenter ? "Połączenia w mieście" : "5 najbliższych przystanków";
     const favorites = state.favs.slice(0, 4);
     const favoriteIds = new Set(favorites.map((stop) => stop.id));
     const frequent = habitStopList(5, favoriteIds).map((stop) => ({
@@ -1554,8 +1674,8 @@ function renderSearchSuggestions() {
       <button class="search-location" type="button" data-use-location>
         <span class="search-location-icon"><svg class="i"><use href="#i-locate"></use></svg></span>
         <span class="search-location-copy">
-          <strong>Moja lokalizacja</strong>
-          <small>5 najbliższych przystanków</small>
+          <strong>${originName}</strong>
+          <small>${originHint}</small>
         </span>
         <svg class="i chev"><use href="#i-chev"></use></svg>
       </button>
@@ -1633,7 +1753,7 @@ function handleSearchPick(stop) {
 
 function tripOriginLabel() {
   if (state.trip.from.mode === "stop") return state.trip.from.stop.name;
-  return state.user ? "Moja lokalizacja" : "Centrum Wrocławia";
+  return state.user && !state.locationFar ? "Moja lokalizacja" : "Centrum Wrocławia";
 }
 
 function tripSuggestionChip(item, index, kind) {
@@ -1847,7 +1967,7 @@ async function runTripSearch() {
   if (state.trip.from.mode === "stop") {
     params.set("from", state.trip.from.stop.id);
   } else {
-    const center = state.user ?? CENTER;
+    const center = state.user && !state.locationFar ? state.user : CENTER;
     params.set("lat", String(center.lat));
     params.set("lon", String(center.lon));
     params.set("limit", "10");
@@ -2242,6 +2362,7 @@ function timeDestinationList(limit = 3) {
 async function openLine(lineId) {
   if (!lineId) return;
   lineOverlay.hidden = false;
+  updateMapMode();
   if (routeLayer) routeLayer.clearLayers();
   linePanel.innerHTML = `
     <div class="line-loading">
@@ -2395,6 +2516,8 @@ function closeLine() {
   linePanel.innerHTML = "";
   state.line = null;
   if (routeLayer) routeLayer.clearLayers();
+  updateMapMode();
+  updateStopPins();
   if (state.view === "stop" && state.stop) flyToStop(state.stop);
   syncBackButton();
 }
@@ -2421,6 +2544,7 @@ async function api(path) {
 
 function stopDistance(stop) {
   if (!stop) return null;
+  if (state.nearbyMode === "city") return null;
   if (state.user && Number.isFinite(stop.x) && Number.isFinite(stop.y)) {
     return Math.round(
       haversineMeters(state.user.lat, state.user.lon, stop.y, stop.x)
