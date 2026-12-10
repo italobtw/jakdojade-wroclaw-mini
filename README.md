@@ -12,11 +12,15 @@ Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań
 - Zawsze widoczna pozycja użytkownika — także wtedy, gdy w promieniu 3 km nie ma przystanków. Bez sztucznego centrum Wrocławia i bez wymyślonych dystansów.
 - Najbliższe **5 przystanków** z lokalizacji; automatyczny zoom i ikony tramwaj/bus (bez numerków).
 - Przy oddalaniu mapa pokazuje **wszystkie przystanki w widoku** jako klastry/kropki; przy bliższym zoomie wracają najbliższe przystanki.
+- Mapa bazowa to **kafelki Jakdojade** (OSM); tryb ciemny przyciemnia tę samą geometrię, bez zmiany układu ulic.
 - Wyszukiwarka to **jeden i ten sam input** na mapie i w trybie szukania — od razu z fokusem, bez przeskoku na inne pole.
 - **Dokąd**: prawdziwy planer Jakdojade z przesiadkami; trasa door-to-door, linie, kierunki, przystanki, czasy, przesiadki i spacery.
+- Kliknięcie propozycji trasy pokazuje ją **na mapie**: pełna geometria przejazdów i spacerów, start, cel i podgląd w arkuszu.
+- **Pociągi**: najbliższy dworzec PKP z odjazdami (Koleo/PKP), numer pociągu, przewoźnik, peron i tor; skrót w nagłówku mapy i pełna tablica po dotknięciu.
+- Start z wybranego przystanku nie dokleja sztucznego „1 min pieszo do tego samego przystanku”.
 - Możesz ustawić konkretny przystanek początkowy; przy braku przystanków w pobliżu aplikacja poprosi o wybór startu.
 - Podpowiedzi **O tej porze**, **Ostatnio** i **Ulubione** z lokalnej historii.
-- Odjazdy live, filtr linii, trasa linii z **polilinią na mapie**.
+- Odjazdy live, filtr linii, trasa linii z **polilinią na mapie**. Kliknięcie numeru linii przy odjeździe (np. **106**) od razu otwiera jej trasę.
 - Ulubione z podglądem najbliższego odjazdu; automatyczne odświeżanie co 25 s.
 - Solidne, czytelne powierzchnie bez backdrop-filter i bez pływającej atrybucji mapy.
 
@@ -197,7 +201,7 @@ Backend `server.mjs`:
 - cache’uje odjazdy SWR (15 s świeże / 45 s stale) + singleflight, trasy linii (6 h) i zapisuje ostatnie odjazdy na dysk,
 - po `429` zapisuje `rate-limit.json` i do końca pauzy nie wysyła requestów.
 
-Frontend `public/` to zwykły HTML/CSS/JS + Telegram WebApp SDK + Leaflet. Zero frameworków i zero `node_modules`.
+Frontend `public/` to zwykły HTML/CSS/JS + Telegram WebApp SDK + Leaflet. Zero frameworków i zero `node_modules`. Kafelki mapy pochodzą z `maps.jakdojade.pl`, a rozkład pociągów z publicznego API Koleo (bez klucza).
 
 ## Endpointy
 
@@ -208,6 +212,9 @@ Frontend `public/` to zwykły HTML/CSS/JS + Telegram WebApp SDK + Leaflet. Zero 
 | `GET /api/search?q=Rynek&lat=51.11&lon=17.03` | wyszukiwanie przystanków |
 | `GET /api/stop?id=rynek-10003` | przystanek + odjazdy (z fallbackiem cache) |
 | `GET /api/line?id=MPK_WROCLAW-5` | trasa linii w obu kierunkach |
+| `GET /api/plan?fromId=...&toId=...` | planer Jakdojade: trasy door-to-door z przesiadkami i geometrią |
+| `GET /api/map-stops` | wszystkie przystanki do warstwy mapy |
+| `GET /api/trains?lat=51.11&lon=17.03` | najbliższy dworzec PKP i odjazdy pociągów (Koleo) |
 
 ## Odświeżanie indeksu przystanków
 

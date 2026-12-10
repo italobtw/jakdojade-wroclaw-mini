@@ -15,6 +15,7 @@ import { DepartureCache } from "./lib/store.mjs";
 import { SwrCache, singleflight } from "./lib/cache.mjs";
 import { normalizeDepartures, parseApiDate, vehicleKind } from "./lib/departures.mjs";
 import { startBot } from "./lib/bot.mjs";
+import { railBoard } from "./lib/koleo.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -301,7 +302,55 @@ function planPointFromQuery(url, prefix) {
   return { lat, lon, name: name || (prefix === "from" ? "Start" : "Cel") };
 }
 
-function normalizePlanRoute(route) {
+function planShape(points) {
+  const out = [];
+  for (const point of points) {
+    const lat = Number(point?.[0]);
+    const lon = Number(point?.[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+    const last = out[out.length - 1];
+    if (last && Math.abs(last[0] - lat) < 1e-6 && Math.abs(last[1] - lon) < 1e-6) {
+      continue;
+    }
+    out.push([lat, lon]);
+  }
+  return out;
+}
+
+function planWalkShape(part) {
+  const walk = part?.routeWalk?.walkShape;
+  if (!Array.isArray(walk)) return [];
+  return planShape(walk.map((point) => [point?.y_lat, point?.x_lon]));
+}
+
+function planTransitShape(vehicle) {
+  const stops = Array.isArray(vehicle?.routeStops) ? vehicle.routeStops : [];
+  const start = Number(vehicle?.stopsStartIndex);
+  const end = Number(vehicle?.stopsEndIndex);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || end <= start) return [];
+  const points = [];
+  const first = stops[start];
+  if (first?.location) points.push([first.location.y_lat, first.location.x_lon]);
+  for (let index = start + 1; index <= end && index < stops.length; index += 1) {
+    for (const point of stops[index]?.shape ?? []) {
+      points.push([point?.y_lat, point?.x_lon]);
+    }
+    const location = stops[index]?.location;
+    if (location) points.push([location.y_lat, location.x_lon]);
+  }
+  return planShape(points);
+}
+
+function planLineId(vehicle) {
+  const line = vehicle?.routeLine?.line;
+  const name = line?.lineDisplayName?.lineName ?? line?.lineName ?? "";
+  const operator = vehicle?.routeLine?.transportOperator?.transportOperatorSymbol ?? "";
+  if (operator && name) return `${operator}-${name}`;
+  return line?.lineId ?? "";
+}
+
+function normalizePlanRoute(route, { from = null } = {}) {
   const parts = [];
   let transitCount = 0;
   let walkMeters = 0;
@@ -329,10 +378,22 @@ function normalizePlanRoute(route) {
         parts.push({
           type: "walk",
           minutes,
+          seconds,
           meters: Math.round(meters),
+          startAt: partStart,
+          endAt: partEnd,
+          shape: planWalkShape(part),
         });
       } else if (seconds > 0) {
-        parts.push({ type: "transfer", minutes, meters: 0 });
+        parts.push({
+          type: "transfer",
+          minutes,
+          seconds,
+          meters: 0,
+          startAt: partStart,
+          endAt: partEnd,
+          shape: planWalkShape(part),
+        });
       }
       continue;
     }
@@ -360,6 +421,7 @@ function normalizePlanRoute(route) {
     parts.push({
       type: "transit",
       line: line?.lineDisplayName?.lineName ?? "",
+      lineId: planLineId(vehicle),
       lineType: vehicleKind(line?.vehicleType),
       direction: smartTitle(vehicle?.routeLine?.lineHeadingText ?? ""),
       from: smartTitle(boardPoint.stopName ?? ""),
@@ -370,10 +432,31 @@ function normalizePlanRoute(route) {
       stops: Math.max(0, vehicle.stopsEndIndex - vehicle.stopsStartIndex),
       departureAt,
       arrivalAt,
+      startAt: departureAt,
+      endAt: arrivalAt,
       live:
         Boolean(board?.departureTime?.realtimeDateTime) ||
         vehicle?.routeLine?.line?.lineVehicleType === "VEHICLE_TYPE_TRAM",
+      shape: planTransitShape(vehicle),
     });
+  }
+
+  if (
+    from?.id &&
+    parts.length > 1 &&
+    parts[0]?.type === "walk" &&
+    parts[0].minutes <= 1 &&
+    parts[0].meters <= 120
+  ) {
+    parts.shift();
+  }
+
+  walkMeters = 0;
+  walkSeconds = 0;
+  for (const part of parts) {
+    if (part.type !== "walk") continue;
+    walkMeters += Number(part.meters) || 0;
+    walkSeconds += Number(part.seconds) || 0;
   }
 
   for (let index = 1; index < parts.length - 1; index += 1) {
@@ -385,6 +468,13 @@ function normalizePlanRoute(route) {
       parts[index].type = "transfer";
     }
   }
+
+  const firstPart = parts[0] ?? null;
+  const lastPart = parts[parts.length - 1] ?? null;
+  const firstAt = firstPart?.startAt ?? firstPart?.departureAt ?? startAt;
+  const lastAt = lastPart?.endAt ?? lastPart?.arrivalAt ?? endAt;
+  if (firstAt !== null && firstAt !== undefined) startAt = firstAt;
+  if (lastAt !== null && lastAt !== undefined) endAt = lastAt;
 
   const durationSeconds =
     startAt !== null && endAt !== null && endAt > startAt
@@ -481,7 +571,7 @@ async function handlePlanApi(url) {
     ttl: 30000,
   });
   const routes = (Array.isArray(data?.routes) ? data.routes : [])
-    .map(normalizePlanRoute)
+    .map((route) => normalizePlanRoute(route, { from }))
     .filter((route) => route.parts.length > 0 || route.description)
     .slice(0, count);
   const value = {
@@ -609,6 +699,33 @@ async function handleApi(req, res, url) {
     const query = (url.searchParams.get("q") || "").trim().slice(0, 64);
     const stops = index.search(query, 24, hasOrigin ? origin : null);
     sendJson(res, 200, { stops, query });
+    return;
+  }
+
+  if (pathname === "/api/trains") {
+    const stationId = (url.searchParams.get("stationId") || "").trim().slice(0, 32);
+    const lat = parseNumber(url.searchParams.get("lat"));
+    const lon = parseNumber(url.searchParams.get("lon"));
+    const limit = Math.max(
+      1,
+      Math.min(30, Math.round(parseNumber(url.searchParams.get("limit"), 8)))
+    );
+    if (!stationId && (!Number.isFinite(lat) || !Number.isFinite(lon))) {
+      sendJson(res, 400, { error: "Brak lokalizacji lub stacji" });
+      return;
+    }
+    try {
+      const data = await railBoard({ lat, lon, stationId, limit });
+      sendJson(res, 200, data);
+    } catch (error) {
+      log.warn?.(`[koleo] ${error.message}`);
+      sendJson(res, 200, {
+        ok: false,
+        station: null,
+        departures: [],
+        warning: "Pociągi chwilowo niedostępne",
+      });
+    }
     return;
   }
 

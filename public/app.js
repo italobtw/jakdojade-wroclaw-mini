@@ -13,10 +13,10 @@ import {
 import {
   map, initMap, initTheme, applyTheme, syncUserLayer, loadMapStops,
   updateMapMode, centerOnUser, fitStops, flyToStop, updateStopPins,
-  drawRouteOnMap, clearRouteOnMap,
+  drawRouteOnMap, drawTripOnMap, clearRouteOnMap,
 } from "./js/map.js";
 import { actions } from "./js/actions.js";
-import { renderTripPage, runTripSearch, onTripClick } from "./js/trip.js";
+import { renderTripPage, runTripSearch, onTripClick, tripRouteCard } from "./js/trip.js";
 import { emptyState, stopCard, lineBadge, skeletonRows } from "./js/components.js";
 import { renderFavoritesPage, onFavClick } from "./js/favorites.js";
 import { initSearch, openSearch, closeSearch } from "./js/search.js";
@@ -25,6 +25,7 @@ import { openLine, renderLine, closeLine } from "./js/line.js";
 actions.openSearch = openSearch;
 actions.switchNav = switchNav;
 actions.openStop = openStop;
+actions.openTripPreview = openTripPreview;
 actions.syncBackButton = syncBackButton;
 
 /* ---------------- boot ---------------- */
@@ -75,6 +76,8 @@ function syncBackButton() {
   const visible =
     state.nav !== "map" ||
     state.view === "stop" ||
+    state.view === "train" ||
+    state.view === "tripPreview" ||
     !searchOverlay.hidden ||
     !lineOverlay.hidden;
   try {
@@ -96,7 +99,11 @@ function goBack() {
     switchNav("map");
     return;
   }
-  if (state.view === "stop") {
+  if (state.view === "tripPreview") {
+    switchNav("trip");
+    return;
+  }
+  if (state.view === "train" || state.view === "stop") {
     showList();
   }
 }
@@ -113,6 +120,17 @@ function switchNav(nav) {
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
+  if (nav !== "map") {
+    if (state.view === "tripPreview") {
+      state.view = "list";
+      state.trip.preview = null;
+      clearRouteOnMap();
+    } else if (state.view === "train") {
+      state.view = "list";
+      state.trainStation = null;
+      state.trainDepartures = [];
+    }
+  }
   tripPage.hidden = nav !== "trip";
   favPage.hidden = nav !== "favs";
   if (nav === "map") {
@@ -125,6 +143,14 @@ function switchNav(nav) {
       setSheetDetent("large", { animate: false });
       renderStop();
       updateMapMode();
+    } else if (state.view === "train") {
+      setSheetDetent("large", { animate: false });
+      renderTrain();
+      updateMapMode();
+    } else if (state.view === "tripPreview") {
+      setSheetDetent("medium", { animate: false });
+      renderTripPreview();
+      updateMapMode();
     } else {
       setSheetDetent("medium", { animate: false });
       renderList();
@@ -133,6 +159,11 @@ function switchNav(nav) {
       else fitStops(state.nearby);
     }
   } else if (nav === "trip") {
+    if (state.view === "tripPreview") {
+      state.view = "list";
+      state.trip.preview = null;
+      clearRouteOnMap();
+    }
     renderTripPage();
   } else {
     renderFavoritesPage();
@@ -300,11 +331,26 @@ function onSheetClick(event) {
     return;
   }
 
+  const trainButton = target.closest("[data-train-station]");
+  if (trainButton) {
+    haptic();
+    openTrain(trainButton.dataset.trainStation);
+    return;
+  }
+
   const actionEl = target.closest("[data-act]");
   const action = actionEl?.dataset.act;
 
-  if (action === "back") {
+  if (action === "back" || action === "train-back") {
     showList();
+    return;
+  }
+  if (action === "train-refresh") {
+    refreshTrain();
+    return;
+  }
+  if (action === "preview-close") {
+    switchNav("trip");
     return;
   }
   if (action === "fav") {
@@ -441,6 +487,7 @@ async function loadNearby({ fit = false } = {}) {
     state.indexProgress = null;
     syncUserLayer();
     if (!state.mapStopsLoaded) loadMapStops();
+    loadTrains(state.user ?? CENTER);
 
     if (state.nav !== "map") return;
     if (state.view === "stop" && state.stop) {
@@ -495,6 +542,11 @@ function showList() {
     return;
   }
   state.view = "list";
+  state.trip.preview = null;
+  state.trainStation = null;
+  state.trainDepartures = [];
+  state.trainError = null;
+  clearRouteOnMap();
   state.stop = null;
   state.departures = [];
   state.stopError = null;
@@ -579,6 +631,256 @@ function quickRailHtml(list) {
     </div>`;
 }
 
+/* ---------------- trains ---------------- */
+
+function trainMiniRow(departure) {
+  const color = departure.brandColor || "var(--label)";
+  const platform = departure.platform ? `P${departure.platform}` : "";
+  return `
+    <div class="train-mini-row">
+      <b>${fmtTime(departure.time)}</b>
+      <span class="train-brand" style="background:${esc(color)};color:${esc(
+        departure.brandTextColor || "#ffffff"
+      )}">${esc(
+        departure.brand || "PKP"
+      )}</span>
+      <span class="train-dest">${esc(departure.destination || "Kierunek")}</span>
+      <span class="train-platform">${esc(platform)}</span>
+    </div>`;
+}
+
+function trainQuickHtml() {
+  const data = state.trains.data;
+  if (!data?.ok || !data.station || !data.departures?.length) return "";
+  if (Number.isFinite(data.station.distance) && data.station.distance > 12000) {
+    return "";
+  }
+  return `<button class="icon-btn" type="button" data-train-station="${esc(
+    data.station.id
+  )}" aria-label="Pociągi ${esc(data.station.name)}">
+    <svg class="i"><use href="#i-train"></use></svg>
+  </button>`;
+}
+
+function trainSectionHtml() {
+  const data = state.trains.data;
+  if (!data?.ok || !data.station || !data.departures?.length) return "";
+  if (
+    Number.isFinite(data.station.distance) &&
+    data.station.distance > 12000
+  ) {
+    return "";
+  }
+  const station = data.station;
+  const deps = data.departures.slice(0, 3);
+  return `
+    <section class="train-block" aria-label="Pociągi w pobliżu">
+      <div class="train-block-head">
+        <span class="eyebrow">POCIĄGI</span>
+        <span class="train-source">Koleo</span>
+      </div>
+      <button class="train-card" type="button" data-train-station="${esc(
+        station.id
+      )}">
+        <div class="train-card-head">
+          <span class="train-icon"><svg class="i"><use href="#i-train"></use></svg></span>
+          <span class="train-card-copy">
+            <b>${esc(station.name)}</b>
+            <small>${esc(fmtDistance(station.distance))} · dane PKP</small>
+          </span>
+          <svg class="i chev"><use href="#i-chev"></use></svg>
+        </div>
+        <div class="train-mini">${deps.map(trainMiniRow).join("")}</div>
+      </button>
+    </section>`;
+}
+
+async function loadTrains(center = state.user ?? CENTER, { force = false } = {}) {
+  if (!center) return;
+  const key = `${center.lat.toFixed(3)},${center.lon.toFixed(3)}`;
+  const current = state.trains.data;
+  if (
+    !force &&
+    current?.ok &&
+    state.trains.key === key &&
+    Date.now() - current.fetchedAt < 60000
+  ) {
+    return;
+  }
+  if (state.trains.loading) return;
+  const token = ++state.trains.token;
+  state.trains.loading = true;
+  try {
+    const params = new URLSearchParams({
+      lat: String(center.lat),
+      lon: String(center.lon),
+      limit: "6",
+    });
+    const data = await api(`/api/trains?${params.toString()}`);
+    if (token !== state.trains.token) return;
+    state.trains.data = data;
+    state.trains.key = key;
+    state.trains.error = data.ok
+      ? null
+      : data.warning || "Pociągi chwilowo niedostępne";
+  } catch (error) {
+    if (token !== state.trains.token) return;
+    state.trains.error = errorText(error);
+  } finally {
+    if (token === state.trains.token) state.trains.loading = false;
+    if (state.nav === "map" && state.view === "list") renderList();
+  }
+}
+
+function trainRow(departure) {
+  const color = departure.brandColor || "var(--label)";
+  const platform = departure.platform
+    ? `Peron ${departure.platform}${departure.track ? ` · tor ${departure.track}` : ""}`
+    : "";
+  const meta = [departure.train, departure.name, platform]
+    .filter(Boolean)
+    .map((item) => esc(item))
+    .join(" · ");
+  return `
+    <div class="dep train-dep">
+      <span class="dep-badge train" style="background:${esc(color)};color:${esc(
+        departure.brandTextColor || "#ffffff"
+      )}">${esc(
+        departure.brand || "PKP"
+      )}</span>
+      <div class="dep-main">
+        <div class="dep-heading">${esc(departure.destination || "Kierunek")}</div>
+        <div class="dep-sub">${meta}</div>
+      </div>
+      <div class="dep-time">
+        <b>${fmtTime(departure.time)}</b>
+        <span>${countdown(departure.time)}</span>
+      </div>
+    </div>`;
+}
+
+function renderTrain() {
+  const station = state.trainStation;
+  if (!station) return;
+  const deps = state.trainDepartures;
+  const list = state.trainLoading && !deps.length
+    ? skeletonRows(5)
+    : state.trainError
+      ? `<div class="state-card"><div class="state-icon"><svg class="i"><use href="#i-cloud"></use></svg></div><h2>Pociągi niedostępne</h2><p>${esc(
+          state.trainError
+        )}</p><button class="primary-btn" type="button" data-act="train-refresh">Spróbuj ponownie</button></div>`
+      : deps.length
+        ? deps.map(trainRow).join("")
+        : `<div class="state-card"><p>Brak najbliższych odjazdów.</p><button class="primary-btn" type="button" data-act="train-refresh">Odśwież</button></div>`;
+  const distance = Number.isFinite(station.distance)
+    ? fmtDistance(station.distance)
+    : "";
+  const meta = [distance, deps.length ? `${deps.length} najbliższych` : "", "Dane: Koleo"]
+    .filter(Boolean)
+    .join(" · ");
+  sheetScroll.innerHTML = `
+    <div class="stop-hero">
+      <div class="stop-hero-top">
+        <button class="icon-btn" type="button" data-act="train-back" aria-label="Wróć">
+          <svg class="i"><use href="#i-back"></use></svg>
+        </button>
+        <span class="spacer"></span>
+        <button class="icon-btn" type="button" data-act="train-refresh" aria-label="Odśwież pociągi">
+          <svg class="i"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
+      <div class="eyebrow">POCIĄGI · PKP</div>
+      <h1 class="stop-title">${esc(station.name)}</h1>
+      <div class="stop-meta">${esc(meta)}</div>
+    </div>
+    <div class="train-list">${list}</div>`;
+}
+
+async function refreshTrain() {
+  if (!state.trainStation || state.trainLoading) return;
+  const token = ++state.trainToken;
+  state.trainLoading = true;
+  state.trainError = null;
+  renderTrain();
+  try {
+    const params = new URLSearchParams({
+      stationId: String(state.trainStation.id),
+      limit: "24",
+    });
+    const data = await api(`/api/trains?${params.toString()}`);
+    if (token !== state.trainToken) return;
+    if (data.ok) {
+      state.trainStation = data.station;
+      state.trainDepartures = data.departures;
+      state.trainUpdatedAt = data.fetchedAt ?? Date.now();
+    } else {
+      state.trainError = data.warning || "Pociągi chwilowo niedostępne";
+    }
+  } catch (error) {
+    if (token !== state.trainToken) return;
+    state.trainError = errorText(error);
+  } finally {
+    if (token === state.trainToken) {
+      state.trainLoading = false;
+      if (state.view === "train") renderTrain();
+    }
+  }
+}
+
+function openTrain(stationId) {
+  clearRouteOnMap();
+  const station =
+    state.trains.data?.station?.id === stationId
+      ? state.trains.data.station
+      : { id: stationId, name: "Pociągi", distance: null };
+  state.view = "train";
+  state.trainStation = { ...station };
+  state.trainDepartures =
+    state.trains.data?.station?.id === stationId ? state.trains.data.departures : [];
+  state.trainError = null;
+  state.trainLoading = false;
+  sheet.classList.remove("stop-mode");
+  setSheetDetent("large");
+  renderTrain();
+  updateMapMode();
+  syncBackButton();
+  haptic();
+  if (Number.isFinite(station.lat) && Number.isFinite(station.lon)) {
+    flyToStop({ y: station.lat, x: station.lon });
+  }
+  refreshTrain();
+}
+
+/* ---------------- trip preview ---------------- */
+
+function renderTripPreview() {
+  const route = state.trip.preview;
+  if (!route) {
+    showList();
+    return;
+  }
+  sheetScroll.innerHTML = `
+    <div class="sheet-head">
+      <h1 class="sheet-title">Podgląd trasy</h1>
+      <button class="ghost-btn" type="button" data-act="preview-close">Wyniki</button>
+    </div>
+    ${tripRouteCard(route, undefined, { preview: true })}`;
+}
+
+function openTripPreview(index) {
+  const route = state.trip.data?.routes?.[index];
+  if (!route) return;
+  state.trip.preview = route;
+  state.view = "tripPreview";
+  switchNav("map");
+  setSheetDetent("medium");
+  renderTripPreview();
+  updateMapMode();
+  drawTripOnMap(route);
+  syncBackButton();
+  haptic();
+}
+
 function renderList() {
   const list = state.nearby;
   const empty = state.nearbyMode === "empty";
@@ -608,9 +910,12 @@ function renderList() {
   sheetScroll.innerHTML = `
     <div class="sheet-head">
       <h1 class="sheet-title">${esc(title)}</h1>
-      <button class="icon-btn" type="button" data-act="refresh-nearby" aria-label="Odśwież przystanki">
-        <svg class="i"><use href="#i-refresh"></use></svg>
-      </button>
+      <div class="sheet-head-actions">
+        ${trainQuickHtml()}
+        <button class="icon-btn" type="button" data-act="refresh-nearby" aria-label="Odśwież przystanki">
+          <svg class="i"><use href="#i-refresh"></use></svg>
+        </button>
+      </div>
     </div>
     <div class="sheet-sub">${esc(subtitle)}</div>
     ${quickRailHtml(quick)}
@@ -628,7 +933,8 @@ function renderList() {
               "Brak przystanków",
               "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
             )
-    }`;
+    }
+    ${trainSectionHtml()}`;
 }
 
 function stopListHtml(list) {
@@ -655,6 +961,8 @@ function favoritesHtml(list) {
 
 async function openStop(id, { lineFilter = null } = {}) {
   if (!id) return;
+  state.trip.preview = null;
+  clearRouteOnMap();
   if (!searchOverlay.hidden) closeSearch();
   if (!lineOverlay.hidden) closeLine();
   if (state.nav !== "map") switchNav("map");
@@ -905,7 +1213,11 @@ function departureRow(departure) {
 
   return `
     <div class="dep" data-at="${departure.at}" data-line="${esc(departure.lineId)}">
-      <div class="dep-badge ${type}">${esc(departure.line)}</div>
+      <button class="dep-badge ${type}" type="button" data-act="route" data-line-id="${esc(
+        departure.lineId
+      )}" aria-label="Pokaż trasę linii ${esc(departure.line)}">${esc(
+        departure.line
+      )}</button>
       <div class="dep-main">
         <div class="dep-heading">${esc(departure.heading || "Kierunek")}</div>
         <div class="dep-sub">${live}${extras.join("")}</div>

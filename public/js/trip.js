@@ -1,5 +1,5 @@
 import {
-  state, tripScroll, api, errorText, fmtTime, fmtDistance, plural, esc,
+  state, CENTER, tripScroll, api, errorText, fmtTime, fmtDistance, plural, esc,
   recordTripHabit, haptic, recentDestinationList, timeDestinationList,
 } from "./core.js";
 import { actions } from "./actions.js";
@@ -138,7 +138,8 @@ function tripLegHtml(part) {
     </div>`;
 }
 
-function tripRouteCard(route, index) {
+function tripRouteCard(route, index, { preview = false } = {}) {
+  const interactive = index !== undefined && !preview;
   const departure = Number.isFinite(route.startAt) ? fmtTime(route.startAt) : "—";
   const arrival = Number.isFinite(route.endAt) ? fmtTime(route.endAt) : "—";
   const transferText = route.transfers
@@ -147,7 +148,7 @@ function tripRouteCard(route, index) {
   const walkText = route.walkMeters > 0 ? `${fmtDistance(route.walkMeters)} pieszo` : "";
   const meta = [transferText, walkText].filter(Boolean).join(" · ");
   return `
-    <article class="trip-route">
+    <article class="trip-route"${interactive ? ` data-trip-route="${index}" role="button" tabindex="0"` : ""}>
       <div class="trip-route-head">
         <div class="trip-route-when">
           <b>${departure}</b><span>→</span><b>${arrival}</b>
@@ -156,6 +157,7 @@ function tripRouteCard(route, index) {
       </div>
       <div class="trip-route-meta">${esc(meta)}</div>
       <div class="trip-route-legs">${route.parts.map(tripLegHtml).join("")}</div>
+      ${interactive ? `<div class="trip-route-hint"><svg class="i"><use href="#i-map"></use></svg>Zobacz na mapie</div>` : ""}
     </article>`;
 }
 
@@ -186,7 +188,10 @@ function renderTripResults() {
         "propozycji"
       )} · start: ${esc(tripOriginLabel())}</p>
     </div>
-    ${routes.slice(0, 4).map(tripRouteCard).join("")}
+    ${routes
+      .slice(0, 4)
+      .map((route, index) => tripRouteCard(route, index))
+      .join("")}
     ${
       data.warning
         ? `<div class="notice"><svg class="i"><use href="#i-cloud"></use></svg><span>${esc(
@@ -292,6 +297,12 @@ function renderTripPage() {
 
 function onTripClick(event) {
   const target = event.target;
+  const routeCard = target.closest("[data-trip-route]");
+  if (routeCard) {
+    haptic();
+    actions.openTripPreview?.(Number(routeCard.dataset.tripRoute));
+    return;
+  }
   const action = target.closest("[data-trip-act]")?.dataset.tripAct;
   if (action === "origin") {
     actions.openSearch("tripFrom");
@@ -330,4 +341,4 @@ function onTripClick(event) {
 /* ---------------- favorites page ---------------- */
 
 
-export { tripOriginLabel, renderTripPage, runTripSearch, onTripClick };
+export { tripOriginLabel, renderTripPage, runTripSearch, onTripClick, tripRouteCard };

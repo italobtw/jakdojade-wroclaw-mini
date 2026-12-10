@@ -29,15 +29,31 @@ function initMap(onStopSelect) {
       zoomSnap: 0.5,
     }).setView([CENTER.lat, CENTER.lon], 14);
 
-    const tileOptions = { maxZoom: 19, maxNativeZoom: 16 };
+    const tileOptions = {
+      maxZoom: 19,
+      maxNativeZoom: 18,
+      crossOrigin: true,
+      detectRetina: false,
+      referrerPolicy: "no-referrer",
+    };
     mapLightLayer = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+      "https://maps.jakdojade.pl/osm/{z}/{x}/{y}.png",
       tileOptions
     );
     mapDarkLayer = L.tileLayer(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-      tileOptions
+      "https://maps.jakdojade.pl/osm/{z}/{x}/{y}.png",
+      { ...tileOptions, className: "tiles-dark" }
     );
+    let tileFallbackApplied = false;
+    const applyTileFallback = () => {
+      if (tileFallbackApplied) return;
+      tileFallbackApplied = true;
+      const fallback = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+      mapLightLayer.setUrl(fallback);
+      mapDarkLayer.setUrl(fallback);
+    };
+    mapLightLayer.on("tileerror", applyTileFallback);
+    mapDarkLayer.on("tileerror", applyTileFallback);
     const initialTheme =
       document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     (initialTheme === "dark" ? mapDarkLayer : mapLightLayer).addTo(map);
@@ -250,8 +266,9 @@ function renderOverview() {
 
 function updateMapMode() {
   if (!map || state.nav !== "map") return;
-  if (state.view === "stop" || !lineOverlay.hidden) {
+  if (state.view === "stop" || state.view === "tripPreview" || !lineOverlay.hidden) {
     if (overviewLayer) overviewLayer.clearLayers();
+    if (state.view === "tripPreview" && stopLayer) stopLayer.clearLayers();
     return;
   }
   const zoom = map.getZoom();
@@ -283,6 +300,7 @@ function fitStops(stops = []) {
     points.push([state.user.lat, state.user.lon]);
   }
   if (!points.length) return;
+  if (points.length < 2) return;
   const bounds = L.latLngBounds(points);
   if (!bounds.isValid()) return;
   const sheetTop = sheet?.getBoundingClientRect().top ?? window.innerHeight * 0.5;
@@ -364,6 +382,76 @@ function drawRouteOnMap(routeStops, type) {
 }
 
 
+function drawTripOnMap(route) {
+  if (!map || !routeLayer) return;
+  routeLayer.clearLayers();
+  const points = [];
+  for (const part of route?.parts ?? []) {
+    const shape = (part.shape ?? [])
+      .map((point) => [Number(point?.[0]), Number(point?.[1])])
+      .filter(([lat, lon]) => Number.isFinite(lat) && Number.isFinite(lon));
+    if (shape.length < 2) continue;
+    points.push(...shape);
+    if (part.type === "transit") {
+      const color = part.lineType === "tram" ? "#0a84ff" : "#ff9f0a";
+      L.polyline(shape, {
+        color: "#ffffff",
+        weight: 9,
+        opacity: 0.9,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(routeLayer);
+      L.polyline(shape, {
+        color,
+        weight: 6,
+        opacity: 0.95,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(routeLayer);
+    } else {
+      L.polyline(shape, {
+        color: "#8e8e93",
+        weight: 4,
+        opacity: 0.85,
+        dashArray: part.type === "walk" ? "1 7" : "4 6",
+        lineCap: "round",
+      }).addTo(routeLayer);
+    }
+  }
+  if (points.length) {
+    const start = points[0];
+    const end = points[points.length - 1];
+    L.circleMarker(start, {
+      radius: 7,
+      color: "#ffffff",
+      weight: 3,
+      fillColor: "#34c759",
+      fillOpacity: 1,
+    }).addTo(routeLayer);
+    L.circleMarker(end, {
+      radius: 7,
+      color: "#ffffff",
+      weight: 3,
+      fillColor: "#ff3b30",
+      fillOpacity: 1,
+    }).addTo(routeLayer);
+  }
+  const bounds = L.latLngBounds(points);
+  if (!bounds.isValid()) return;
+  const sheetTop = sheet?.getBoundingClientRect().top ?? window.innerHeight * 0.5;
+  try {
+    map.fitBounds(bounds, {
+      paddingTopLeft: [30, 92],
+      paddingBottomRight: [
+        30,
+        Math.max(120, Math.round(window.innerHeight - sheetTop + 28)),
+      ],
+      maxZoom: 15,
+      animate: true,
+    });
+  } catch {}
+}
+
 function clearRouteOnMap() {
   if (routeLayer) routeLayer.clearLayers();
 }
@@ -381,5 +469,6 @@ export {
   flyToStop,
   updateStopPins,
   drawRouteOnMap,
+  drawTripOnMap,
   clearRouteOnMap,
 };

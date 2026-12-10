@@ -64,7 +64,17 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 - The backend normalizes walking, transit, transfer and waiting parts, line names/types, directions, stop names/codes, departure/arrival times and totals into `routes[]`.
 - A minute-keyed 30 s cache prevents duplicate planner calls.
 - The UI shows door-to-door itineraries: departure → arrival, duration, transfers, walking distance, each leg, explicit “Przesiadka” rows, line badges and departure times.
+- Every route part carries a \`shape\` polyline (walk geometry from \`routeWalk.walkShape\`, transit geometry from route-stop shapes). Tapping a route card opens a map preview with the full geometry, start/end pins and a compact sheet.
+- A leading walk of ≤1 min/≤120 m is removed when the origin is a selected stop, so a route from that stop does not show a fake “1 min walk to the same stop”.
 - Direct-only `/api/trip` remains as a lightweight fallback/debug endpoint; the UI uses the real planner.
+
+## Trains (PKP)
+
+- \`GET /api/trains?lat=&lon=&stationId=&limit=\` returns the nearest PKP station and its next departures.
+- Data comes from Koleo's public web API (\`api.koleo.pl/v2/main\`): station lookup, timetable departures, brand colours and train numbers; no HTML scraping and no API key.
+- Portal Pasażera was evaluated, but its search endpoints use anti-bot challenge tokens; Koleo exposes the same PKP timetable data as JSON and is far more stable.
+- Server-side caching: 45 s for a station/day departure list, 5 min for nearest-station lookup, 24 h for brands.
+- The map sheet shows a compact “POCIĄGI” card for stations within 12 km; the train button in the sheet header opens the full station board with platform/track and a refresh action.
 
 ## Deployment
 
