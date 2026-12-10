@@ -30,7 +30,7 @@ main.js            boot and wiring
 
 Dependency rule: `main/router → views/ui/map → core`; views never import each other. Cross-view intents go through a small event bus or an injected `actions` registry (`stop:open`, `search:open`, `nav:go`). Map receives an `onStopSelect` callback rather than importing views. Telegram callbacks are injected.
 
-Current status: `core.js`, `map.js`, `trip.js` and `actions.js` are extracted. `app.js` is the composition root plus list/stop/search/favorites/line/router views. Next splits: `components.js`, `search.js`, `favorites.js`, then `views/list.js`, `views/stop.js`, `views/line.js`, `router.js`, `main.js`.
+Current status: `core.js`, `map.js`, `actions.js`, `components.js`, `trip.js`, `search.js`, `favorites.js` and `line.js` are extracted. `app.js` is the composition root and still holds the boot/router, sheet controller, nearby list and stop view. Next splits: `sheet.js`, `views/list.js`, `views/stop.js`, then `router.js` / `main.js`.
 
 CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,responsive}.css`, loaded in the same order as the current single file.
 
