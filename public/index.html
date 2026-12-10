@@ -28,13 +28,17 @@
 
   <header class="top">
     <div class="search-row">
-      <button id="searchBtn" class="search-pill" type="button">
+      <div id="searchShell" class="search-pill search-shell" role="search">
         <svg class="i"><use href="#i-search"></use></svg>
-        <span class="search-placeholder">Szukaj przystanku</span>
-      </button>
-      <button id="locateBtn" class="round-btn" type="button" aria-label="Moja lokalizacja">
-        <svg class="i"><use href="#i-locate"></use></svg>
-      </button>
+        <input id="searchInput" type="text" placeholder="Szukaj przystanku" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button id="searchClear" class="mini-btn" type="button" aria-label="Wyczyść" hidden>
+          <svg class="i"><use href="#i-close"></use></svg>
+        </button>
+        <button id="locateBtn" class="inline-btn" type="button" aria-label="Moja lokalizacja">
+          <svg class="i"><use href="#i-locate"></use></svg>
+        </button>
+        <button id="searchCancel" class="search-cancel" type="button" hidden>Anuluj</button>
+      </div>
     </div>
   </header>
 
@@ -67,16 +71,6 @@
   </nav>
 
   <div id="searchOverlay" class="overlay overlay-search" hidden>
-    <div class="search-head">
-      <div class="search-field">
-        <svg class="i"><use href="#i-search"></use></svg>
-        <input id="searchInput" type="text" placeholder="Nazwa przystanku" autocomplete="off" autocapitalize="off" spellcheck="false">
-        <button id="searchClear" class="mini-btn" type="button" aria-label="Wyczyść" hidden>
-          <svg class="i"><use href="#i-close"></use></svg>
-        </button>
-      </div>
-      <button id="searchCancel" class="text-btn" type="button">Anuluj</button>
-    </div>
     <div class="search-scroll">
       <div id="searchResults" class="search-results"></div>
     </div>

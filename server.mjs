@@ -274,6 +274,233 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+const planCache = new Map();
+const PLAN_CACHE_TTL = 30000;
+const PLAN_ROUTES_MAX = 5;
+
+function planPointFromQuery(url, prefix) {
+  const id = (url.searchParams.get(`${prefix}Id`) || "").trim();
+  if (id) {
+    const stop = index.get(id);
+    if (!stop) return null;
+    return { lat: stop.y, lon: stop.x, name: stop.name, id: stop.id };
+  }
+  const lat = parseNumber(url.searchParams.get(`${prefix}Lat`));
+  const lon = parseNumber(url.searchParams.get(`${prefix}Lon`));
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180
+  ) {
+    return null;
+  }
+  const name = (url.searchParams.get(`${prefix}Name`) || "").trim();
+  return { lat, lon, name: name || (prefix === "from" ? "Start" : "Cel") };
+}
+
+function normalizePlanRoute(route) {
+  const parts = [];
+  let transitCount = 0;
+  let walkMeters = 0;
+  let walkSeconds = 0;
+  let startAt = null;
+  let endAt = null;
+
+  for (const part of route?.routeParts ?? []) {
+    const partStart = parseApiDate(
+      part?.startDeparture?.realtimeDateTime ?? part?.startDeparture?.dateTime
+    );
+    const partEnd = parseApiDate(
+      part?.targetArrival?.realtimeDateTime ?? part?.targetArrival?.dateTime
+    );
+    if (partStart) startAt = startAt === null ? partStart : Math.min(startAt, partStart);
+    if (partEnd) endAt = endAt === null ? partEnd : Math.max(endAt, partEnd);
+
+    if (part?.routePartType === "WALK") {
+      const meters = Number(part.routePartDistanceMeters) || 0;
+      const seconds = Number(part.durationSeconds) || 0;
+      const minutes = Math.max(1, Math.round(seconds / 60));
+      if (meters > 0) {
+        walkMeters += meters;
+        walkSeconds += seconds;
+        parts.push({
+          type: "walk",
+          minutes,
+          meters: Math.round(meters),
+        });
+      } else if (seconds > 0) {
+        parts.push({ type: "transfer", minutes, meters: 0 });
+      }
+      continue;
+    }
+
+    if (part?.routePartType !== "VEHICLE_TRANSPORT") continue;
+    const vehicle = part.routeVehicle;
+    const stops = vehicle?.routeStops;
+    if (!Array.isArray(stops) || !stops.length) continue;
+    const board = stops[vehicle.stopsStartIndex];
+    const alight = stops[vehicle.stopsEndIndex];
+    if (!board || !alight) continue;
+    const line = vehicle?.routeLine?.line;
+    const boardPoint = board?.lineStop?.stopPoint;
+    const alightPoint = alight?.lineStop?.stopPoint;
+    if (!boardPoint || !alightPoint) continue;
+    const departureAt = parseApiDate(
+      board?.departureTime?.realtimeDateTime ?? board?.departureTime?.dateTime
+    );
+    const arrivalAt = parseApiDate(
+      alight?.arrivalTime?.realtimeDateTime ?? alight?.arrivalTime?.dateTime
+    );
+    if (departureAt) startAt = startAt === null ? departureAt : Math.min(startAt, departureAt);
+    if (arrivalAt) endAt = endAt === null ? arrivalAt : Math.max(endAt, arrivalAt);
+    transitCount += 1;
+    parts.push({
+      type: "transit",
+      line: line?.lineDisplayName?.lineName ?? "",
+      lineType: vehicleKind(line?.vehicleType),
+      direction: smartTitle(vehicle?.routeLine?.lineHeadingText ?? ""),
+      from: smartTitle(boardPoint.stopName ?? ""),
+      to: smartTitle(alightPoint.stopName ?? ""),
+      fromCode: boardPoint.stopPointCode ?? null,
+      toCode: alightPoint.stopPointCode ?? null,
+      minutes: Math.max(1, Math.round((Number(part.durationSeconds) || 0) / 60)),
+      stops: Math.max(0, vehicle.stopsEndIndex - vehicle.stopsStartIndex),
+      departureAt,
+      arrivalAt,
+      live:
+        Boolean(board?.departureTime?.realtimeDateTime) ||
+        vehicle?.routeLine?.line?.lineVehicleType === "VEHICLE_TYPE_TRAM",
+    });
+  }
+
+  for (let index = 1; index < parts.length - 1; index += 1) {
+    if (
+      parts[index].type === "walk" &&
+      parts[index - 1].type === "transit" &&
+      parts[index + 1].type === "transit"
+    ) {
+      parts[index].type = "transfer";
+    }
+  }
+
+  const durationSeconds =
+    startAt !== null && endAt !== null && endAt > startAt
+      ? Math.round((endAt - startAt) / 1000)
+      : parts.reduce((sum, part) => sum + (part.type === "transit" ? part.minutes * 60 : 0), 0);
+  return {
+    id: route?.routeId ?? "",
+    description: route?.routeDescription ?? "",
+    transfers: Math.max(0, transitCount - 1),
+    transitParts: transitCount,
+    durationMinutes: Math.max(1, Math.round(durationSeconds / 60)),
+    walkMeters: Math.round(walkMeters),
+    walkMinutes: Math.max(0, Math.round(walkSeconds / 60)),
+    startAt,
+    endAt,
+    parts,
+    realtimeStatus: route?.realtimeInformation?.realtimeStatus ?? null,
+  };
+}
+
+async function handlePlanApi(url) {
+  if (!index.ready) {
+    return {
+      status: 503,
+      body: {
+        error: "Indeks przystanków się buduje",
+        warming: true,
+        progress: index.progress,
+      },
+    };
+  }
+  const from = planPointFromQuery(url, "from");
+  const to = planPointFromQuery(url, "to");
+  if (!from || !to) {
+    return { status: 400, body: { error: "Brak punktu początkowego lub celu" } };
+  }
+  const count = Math.max(1, Math.min(PLAN_ROUTES_MAX, Math.round(parseNumber(url.searchParams.get("count"), 4))));
+  const minute = Math.floor(Date.now() / 60000);
+  const key = [
+    from.lat.toFixed(4),
+    from.lon.toFixed(4),
+    to.lat.toFixed(4),
+    to.lon.toFixed(4),
+    count,
+    minute,
+  ].join("|");
+  const cached = planCache.get(key);
+  if (cached && Date.now() - cached.at < PLAN_CACHE_TTL) {
+    return { status: 200, body: cached.value };
+  }
+
+  const payload = {
+    engine: "DEFAULT",
+    fetchType: "SYNC",
+    routesCorrelation: "NONE",
+    userLocation: null,
+    searchQuery: {
+      start: {
+        citySymbol: CITY,
+        coordinate: { y_lat: from.lat, x_lon: from.lon },
+        locationType: "COORDINATE",
+        locationName: from.name,
+      },
+      destination: {
+        citySymbol: CITY,
+        coordinate: { y_lat: to.lat, x_lon: to.lon },
+        locationType: "COORDINATE",
+        locationName: to.name,
+      },
+      timeOptions: {
+        dateTime: new Date().toISOString(),
+        queryTimeType: "DEPARTURE",
+      },
+      realtimeSearchMode: "REALTIME_ENABLED",
+      routesCount: count,
+      userConnectionTypePreference: "OPTIMAL",
+      publicTransportOptions: {
+        avoidChanges: "DEFAULT",
+        avoidVehicles: [],
+        prohibitedVehicles: [],
+        prohibitedOperators: [],
+        avoidLineTypes: [],
+        accessibilityOptions: "NONE",
+        preferredLines: [],
+        avoidLines: [],
+        forcedChangeTime: null,
+      },
+    },
+  };
+
+  const data = await client.request("/api/jd/v3/routes", {}, {
+    method: "POST",
+    body: payload,
+    ttl: 30000,
+  });
+  const routes = (Array.isArray(data?.routes) ? data.routes : [])
+    .map(normalizePlanRoute)
+    .filter((route) => route.parts.length > 0 || route.description)
+    .slice(0, count);
+  const value = {
+    from,
+    to,
+    routes,
+    fetchedAt: Date.now(),
+    warning:
+      data?.status && data.status !== "SUCCESS"
+        ? "Nie udało się pobrać pełnej trasy."
+        : null,
+  };
+  planCache.set(key, { at: Date.now(), value });
+  if (planCache.size > 120) {
+    const oldest = planCache.keys().next().value;
+    if (oldest) planCache.delete(oldest);
+  }
+  return { status: 200, body: value };
+}
 async function handleApi(req, res, url) {
   const pathname = url.pathname;
   const origin = {
@@ -287,6 +514,12 @@ async function handleApi(req, res, url) {
     origin.lat <= 90 &&
     origin.lon >= -180 &&
     origin.lon <= 180;
+
+  if (pathname === "/api/plan") {
+    const result = await handlePlanApi(url);
+    sendJson(res, result.status, result.body);
+    return;
+  }
 
   if (pathname === "/api/status") {
     sendJson(res, 200, {

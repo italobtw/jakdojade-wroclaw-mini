@@ -20,8 +20,7 @@ const tripPage = document.getElementById("tripPage");
 const tripScroll = document.getElementById("tripScroll");
 const favPage = document.getElementById("favPage");
 const favScroll = document.getElementById("favScroll");
-const searchSub = document.querySelector(".search-sub");
-const searchBtn = document.getElementById("searchBtn");
+const searchShell = document.getElementById("searchShell");
 const locateBtn = document.getElementById("locateBtn");
 const searchOverlay = document.getElementById("searchOverlay");
 const searchInput = document.getElementById("searchInput");
@@ -31,7 +30,6 @@ const searchResults = document.getElementById("searchResults");
 const lineOverlay = document.getElementById("lineOverlay");
 const linePanel = document.getElementById("linePanel");
 const toastEl = document.getElementById("toast");
-const mapCredit = document.querySelector(".map-credit");
 
 let map = null;
 let stopLayer = null;
@@ -62,6 +60,7 @@ const state = {
     loading: false,
     data: null,
     error: null,
+    needsOrigin: false,
     token: 0,
   },
   favPreviews: {},
@@ -204,7 +203,8 @@ function switchNav(nav) {
       setSheetDetent("medium", { animate: false });
       renderList();
       updateMapMode();
-      fitStops(state.nearby);
+      if (state.nearbyMode === "empty") centerOnUser(false);
+      else fitStops(state.nearby);
     }
   } else if (nav === "trip") {
     renderTripPage();
@@ -323,15 +323,11 @@ function plotStops(stops = [], selectedId = null, { reveal = false } = {}) {
     seen.add(stop.id);
     const type = stop.types?.includes("tram") ? "tram" : "bus";
     const selected = stop.id === selectedId;
-    const order = Number.isFinite(stop.order) ? stop.order : null;
-    const content = order
-      ? `<span>${order}</span>`
-      : `<svg class="i"><use href="#i-${type}"></use></svg>`;
     const icon = L.divIcon({
       className: "map-pin-wrap",
-      html: `<div class="map-pin ${order ? "numbered" : type}${selected ? " selected" : ""}">${content}</div>`,
-      iconSize: order ? [32, 32] : [34, 34],
-      iconAnchor: order ? [16, 16] : [17, 17],
+      html: `<div class="map-pin ${type}${selected ? " selected" : ""}"><svg class="i"><use href="#i-${type}"></use></svg></div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
     });
     const marker = L.marker([stop.y, stop.x], {
       icon,
@@ -387,7 +383,7 @@ function drawUser() {
 
 function syncUserLayer() {
   if (!map) return;
-  if (state.user && state.nearbyMode === "nearby") {
+  if (state.user) {
     drawUser();
   } else if (userLayer) {
     userLayer.remove();
@@ -467,6 +463,13 @@ function updateMapMode() {
     stopLayer.clearLayers();
   }
 }
+function centerOnUser(animate = true) {
+  if (!map || !state.user) return;
+  map.flyTo([state.user.lat, state.user.lon], 13, {
+    duration: animate ? 0.65 : 0,
+  });
+}
+
 function fitStops(stops = []) {
   if (!map || state.nav !== "map" || !stops.length) return;
   const list = stops.slice(0, NEAREST_LIMIT);
@@ -516,20 +519,13 @@ function updateStopPins() {
   }
 }
 
-function updateMapCredit() {
-  if (!mapCredit || !sheet) return;
-  const rect = sheet.getBoundingClientRect();
-  mapCredit.style.bottom = `${Math.max(10, window.innerHeight - rect.top + 10)}px`;
-}
-
 function getSheetMetrics() {
   const navTop = tabbar?.getBoundingClientRect().top ?? window.innerHeight;
   const topBottom = topChrome?.getBoundingClientRect().bottom ?? 0;
   const max = Math.max(240, Math.round(navTop - 10 - (topBottom + 8)));
-  const medium = Math.min(
-    max,
-    Math.max(260, Math.round(max * 0.62))
-  );
+  const empty = state.nearbyMode === "empty";
+  const base = empty ? 300 : Math.round(max * 0.62);
+  const medium = Math.min(max, Math.max(empty ? 300 : 260, base));
   return { max, medium };
 }
 
@@ -541,7 +537,6 @@ function setSheetDetent(detent, { animate = true } = {}) {
   if (!animate) sheet.style.transition = "none";
   sheet.style.height = `${height}px`;
   sheet.classList.toggle("large", next === "large");
-  updateMapCredit();
   updateStopPins();
   if (!animate) {
     requestAnimationFrame(() => {
@@ -589,7 +584,6 @@ function initSheetDrag() {
     const min = Math.min(metrics.max, Math.max(230, window.innerHeight * SHEET_MIN));
     const height = Math.max(min, Math.min(metrics.max, startHeight + delta));
     sheet.style.height = `${height}px`;
-    updateMapCredit();
   };
 
   const finish = (event, cancelled = false) => {
@@ -634,17 +628,18 @@ function bindUi() {
   document.body.dataset.nav = "map";
   initSheetDrag();
   setSheetDetent("medium", { animate: false });
-  if (typeof ResizeObserver === "function") {
-    new ResizeObserver(updateMapCredit).observe(sheet);
-  }
-  window.addEventListener("resize", updateMapCredit);
-  updateMapCredit();
-  searchBtn?.addEventListener("pointerdown", () => {
-    if (searchOverlay.hidden) openSearch("stop");
+  searchInput?.addEventListener("focus", () => {
+    if (document.body.dataset.search !== "open") openSearch("stop");
   });
-  searchBtn?.addEventListener("click", () => {
-    if (searchOverlay.hidden) openSearch("stop");
+  const openSearchFromShell = () => {
+    if (document.body.dataset.search !== "open") openSearch("stop");
     else searchInput.focus({ preventScroll: true });
+  };
+  searchShell?.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("button")) openSearchFromShell();
+  });
+  searchShell?.addEventListener("click", (event) => {
+    if (!event.target.closest("button")) openSearchFromShell();
   });
   tabbar?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-nav]");
@@ -761,8 +756,8 @@ function onSheetClick(event) {
     loadNearby({ fit: true });
     return;
   }
-  if (action === "map-info") {
-    showToast("Mapa: © Esri · HERE · Garmin · OSM");
+  if (action === "plan-trip") {
+    switchNav("trip");
     return;
   }
   if (action === "locate") {
@@ -861,7 +856,8 @@ async function loadNearby({ fit = false } = {}) {
       if (Number.isFinite(nearest) && nearest <= NEARBY_MAX_METERS) {
         mode = "nearby";
       } else {
-        stops = await fetchStops(CENTER.lat, CENTER.lon);
+        mode = "empty";
+        stops = [];
       }
     } else {
       stops = await fetchStops(CENTER.lat, CENTER.lon);
@@ -869,10 +865,8 @@ async function loadNearby({ fit = false } = {}) {
     if (token !== state.nearbyToken) return;
 
     state.nearbyMode = mode;
-    state.locationFar = mode === "city" && Boolean(state.user);
-    state.nearby = stops
-      .slice(0, NEAREST_LIMIT)
-      .map((stop, index) => ({ ...stop, order: index + 1 }));
+    state.locationFar = mode === "empty";
+    state.nearby = stops.slice(0, NEAREST_LIMIT);
     state.indexProgress = null;
     syncUserLayer();
     if (!state.mapStopsLoaded) loadMapStops();
@@ -883,8 +877,12 @@ async function loadNearby({ fit = false } = {}) {
       return;
     }
     renderList();
+    setSheetDetent(state.sheetDetent, { animate: false });
     updateMapMode();
-    if (fit) fitStops(state.nearby);
+    if (fit) {
+      if (mode === "empty") centerOnUser();
+      else fitStops(state.nearby);
+    }
   } catch (error) {
     if (token !== state.nearbyToken) return;
     if (state.nav !== "map") return;
@@ -1061,11 +1059,14 @@ function quickRailHtml(list) {
 
 function renderList() {
   const list = state.nearby;
-  const quick = quickAccessStops();
+  const empty = state.nearbyMode === "empty";
+  const quick = empty ? [] : quickAccessStops();
   const farthest = list[list.length - 1]?.distance;
 
   let subtitle;
-  if (!list.length) {
+  if (empty) {
+    subtitle = "W promieniu 3 km";
+  } else if (!list.length) {
     subtitle = "Brak przystanków w pobliżu";
   } else if (state.nearbyMode === "city") {
     subtitle = "Centrum · " + list.length + " najbliższych";
@@ -1076,7 +1077,11 @@ function renderList() {
       (Number.isFinite(farthest) ? " · do " + fmtDistance(farthest) : "");
   }
 
-  const title = state.nearbyMode === "nearby" ? "W pobliżu" : "Wrocław";
+  const title = empty
+    ? "Brak przystanków"
+    : state.nearbyMode === "nearby"
+      ? "W pobliżu"
+      : "Wrocław";
 
   sheetScroll.innerHTML = `
     <div class="sheet-head">
@@ -1085,21 +1090,25 @@ function renderList() {
         <svg class="i"><use href="#i-refresh"></use></svg>
       </button>
     </div>
-    <div class="sheet-sub-row">
-      <div class="sheet-sub">${esc(subtitle)}</div>
-      <button class="map-attrib-btn" type="button" data-act="map-info" aria-label="Źródła mapy">© Esri</button>
-    </div>
+    <div class="sheet-sub">${esc(subtitle)}</div>
     ${quickRailHtml(quick)}
     ${
-      list.length
-        ? `<div class="stop-list">${list.map(stopCard).join("")}</div>`
-        : emptyState(
-            "i-cloud",
-            "Brak przystanków",
-            "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
-          )
+      empty
+        ? `<div class="state-card nearby-empty">
+            <div class="state-icon"><svg class="i"><use href="#i-walk"></use></svg></div>
+            <p>Spróbuj wyszukać przystanek albo zaplanuj dojazd z innego miejsca.</p>
+            <button class="primary-btn" type="button" data-act="plan-trip">Zaplanuj dojazd</button>
+          </div>`
+        : list.length
+          ? `<div class="stop-list">${list.map(stopCard).join("")}</div>`
+          : emptyState(
+              "i-cloud",
+              "Brak przystanków",
+              "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
+            )
     }`;
 }
+
 function stopListHtml(list) {
   if (!list.length) {
     return emptyState(
@@ -1141,7 +1150,6 @@ function stopCard(stop, { preview = "", previewKey = "" } = {}) {
 
   return `
     <button class="stop-card" type="button" data-stop="${esc(stop.id)}">
-      ${stop.order ? `<span class="stop-order">${stop.order}</span>` : ""}
       <div class="stop-card-main">
         <div class="stop-name">${esc(stop.name)}</div>
         <div class="stop-lines">${badges}${more}</div>
@@ -1602,19 +1610,17 @@ function tick() {
 /* ---------------- search overlay ---------------- */
 
 function openSearch(mode = "stop") {
+  const alreadyOpen = document.body.dataset.search === "open";
   state.searchMode = mode;
+  document.body.dataset.search = "open";
   searchOverlay.hidden = false;
-  searchInput.value = "";
-  searchClear.hidden = true;
-  state.searchToken += 1;
-  state.searchStops = [];
-  if (searchSub) {
-    searchSub.textContent =
-      mode === "tripTo"
-        ? "Wybierz przystanek docelowy"
-        : mode === "tripFrom"
-          ? "Wybierz przystanek początkowy"
-          : "Przystanki MPK Wrocław — tramwaje i autobusy";
+  locateBtn.hidden = true;
+  searchCancel.hidden = false;
+  if (!alreadyOpen) {
+    searchInput.value = "";
+    searchClear.hidden = true;
+    state.searchToken += 1;
+    state.searchStops = [];
   }
   searchInput.placeholder =
     mode === "tripTo"
@@ -1629,7 +1635,10 @@ function openSearch(mode = "stop") {
 }
 
 function closeSearch() {
+  document.body.dataset.search = "";
   searchOverlay.hidden = true;
+  locateBtn.hidden = false;
+  searchCancel.hidden = true;
   searchInput.blur();
   searchInput.value = "";
   searchClear.hidden = true;
@@ -1657,7 +1666,8 @@ function searchSuggestionCard(item) {
 
 function renderSearchSuggestions() {
   if (state.searchMode === "tripFrom") {
-    const useCenter = state.locationFar || !state.user;
+    const showLocation = state.nearbyMode !== "empty";
+    const useCenter = !state.user;
     const originName = useCenter ? "Centrum Wrocławia" : "Moja lokalizacja";
     const originHint = useCenter ? "Połączenia w mieście" : "5 najbliższych przystanków";
     const favorites = state.favs.slice(0, 4);
@@ -1671,14 +1681,18 @@ function renderSearchSuggestions() {
     ).slice(0, 8);
     state.searchStops = list;
     searchResults.innerHTML = `
-      <button class="search-location" type="button" data-use-location>
-        <span class="search-location-icon"><svg class="i"><use href="#i-locate"></use></svg></span>
-        <span class="search-location-copy">
-          <strong>${originName}</strong>
-          <small>${originHint}</small>
-        </span>
-        <svg class="i chev"><use href="#i-chev"></use></svg>
-      </button>
+      ${
+        showLocation
+          ? `<button class="search-location" type="button" data-use-location>
+              <span class="search-location-icon"><svg class="i"><use href="#i-locate"></use></svg></span>
+              <span class="search-location-copy">
+                <strong>${originName}</strong>
+                <small>${originHint}</small>
+              </span>
+              <svg class="i chev"><use href="#i-chev"></use></svg>
+            </button>`
+          : ""
+      }
       ${
         list.length
           ? `<div class="results-label">Twoje przystanki</div>${list
@@ -1743,6 +1757,7 @@ function handleSearchPick(stop) {
   }
   if (mode === "tripFrom") {
     state.trip.from = { mode: "stop", stop };
+    state.trip.needsOrigin = false;
     if (state.trip.to) runTripSearch();
     else renderTripPage();
     return;
@@ -1753,7 +1768,8 @@ function handleSearchPick(stop) {
 
 function tripOriginLabel() {
   if (state.trip.from.mode === "stop") return state.trip.from.stop.name;
-  return state.user && !state.locationFar ? "Moja lokalizacja" : "Centrum Wrocławia";
+  if (state.nearbyMode === "empty") return "Wybierz przystanek";
+  return state.user ? "Moja lokalizacja" : "Centrum Wrocławia";
 }
 
 function tripSuggestionChip(item, index, kind) {
@@ -1845,106 +1861,94 @@ function renderTripSuggestions() {
         : ""
     }`;
 }
-function tripTimePills(connection) {
-  if (!connection.departures.length) {
-    return `<span class="trip-times muted">${
-      connection.departuresLoaded === false ? "sprawdź odjazdy" : "brak najbliższych odjazdów"
-    }</span>`;
+function tripLegHtml(part) {
+  if (part.type === "walk") {
+    return `
+      <div class="trip-leg trip-leg-walk">
+        <span class="trip-leg-icon"><svg class="i"><use href="#i-walk"></use></svg></span>
+        <span class="trip-leg-copy">
+          <span class="trip-leg-title">${part.minutes} min pieszo</span>
+          <span class="trip-leg-sub">${fmtDistance(part.meters)}</span>
+        </span>
+      </div>`;
   }
-  return `<div class="trip-times">${connection.departures
-    .map(
-      (departure, index) => `
-        <span class="time-pill${departure.live ? " live" : ""}">
-          ${index === 0 ? countdown(departure.at) : fmtTime(departure.at)}
-        </span>`
-    )
-    .join("")}</div>`;
+  if (part.type === "transfer") {
+    const walk = part.meters > 0
+      ? ` · ${part.minutes} min pieszo · ${fmtDistance(part.meters)}`
+      : ` · ${part.minutes} min`;
+    return `
+      <div class="trip-step transfer">
+        <svg class="i"><use href="#i-swap"></use></svg>
+        <span>Przesiadka${walk}</span>
+      </div>`;
+  }
+  if (part.type !== "transit") return "";
+  const type = part.lineType === "tram" ? "tram" : "bus";
+  return `
+    <div class="trip-leg">
+      <span class="dep-badge ${type}">${esc(part.line)}</span>
+      <span class="trip-leg-copy">
+        <span class="trip-leg-title">${esc(part.from)} → ${esc(part.to)}</span>
+        <span class="trip-leg-sub">kier. ${esc(part.direction)} · ${part.stops} ${plural(
+          part.stops,
+          "przystanek",
+          "przystanki",
+          "przystanków"
+        )} · ${part.minutes} min</span>
+      </span>
+      <span class="trip-leg-time">${fmtTime(part.departureAt)}</span>
+    </div>`;
 }
 
-function tripResultCard(connection, index) {
-  const type = connection.line.type === "tram" ? "tram" : "bus";
-  const walk = connection.from.walkMinutes;
-  const distance = connection.from.distance;
-  const access = [
-    distance != null ? fmtDistance(distance) : "",
-    walk != null ? `${walk} min pieszo` : "z tego przystanku",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const meta = `${connection.stops} ${plural(
-    connection.stops,
-    "przystanek",
-    "przystanki",
-    "przystanków"
-  )} · ~${connection.rideMinutes} min`;
+function tripRouteCard(route, index) {
+  const departure = Number.isFinite(route.startAt) ? fmtTime(route.startAt) : "—";
+  const arrival = Number.isFinite(route.endAt) ? fmtTime(route.endAt) : "—";
+  const transferText = route.transfers
+    ? `${route.transfers} ${plural(route.transfers, "przesiadka", "przesiadki", "przesiadek")}`
+    : "bez przesiadki";
+  const walkText = route.walkMeters > 0 ? `${fmtDistance(route.walkMeters)} pieszo` : "";
+  const meta = [transferText, walkText].filter(Boolean).join(" · ");
   return `
-    <button class="trip-result" type="button" data-trip-open="${index}">
-      <div class="trip-result-top">
-        <span class="dep-badge ${type}">${esc(connection.line.name)}</span>
-        <span class="trip-result-main">
-          <span class="trip-result-title">→ ${esc(connection.direction)}</span>
-          <span class="trip-result-sub">z przystanku ${esc(connection.from.name)}${access ? ` · ${access}` : ""}</span>
-        </span>
-        <svg class="i chev"><use href="#i-chev"></use></svg>
+    <article class="trip-route">
+      <div class="trip-route-head">
+        <div class="trip-route-when">
+          <b>${departure}</b><span>→</span><b>${arrival}</b>
+        </div>
+        <span class="trip-route-duration">${route.durationMinutes} min</span>
       </div>
-      <div class="trip-result-bottom">
-        <span class="trip-result-meta">${meta}</span>
-        ${tripTimePills(connection)}
-      </div>
-    </button>`;
+      <div class="trip-route-meta">${esc(meta)}</div>
+      <div class="trip-route-legs">${route.parts.map(tripLegHtml).join("")}</div>
+    </article>`;
 }
 
 function renderTripResults() {
   const data = state.trip.data;
   if (!data) return "";
-  const connections = Array.isArray(data.connections) ? data.connections : [];
-  if (!connections.length) {
+  const routes = Array.isArray(data.routes) ? data.routes : [];
+  if (!routes.length) {
     return `
       <div class="state-card">
         <div class="state-icon"><svg class="i"><use href="#i-route"></use></svg></div>
-        <h2>Brak bezpośredniego połączenia</h2>
-        <p>Żadna linia z najbliższych przystanków nie jedzie do „${esc(
+        <h2>Brak połączenia</h2>
+        <p>Nie znalazłem trasy do „${esc(
           data.to?.name || state.trip.to?.name || ""
-        )}”. Spróbuj wybrać inny cel albo przystanek początkowy.</p>
+        )}”. Spróbuj innego celu albo przystanku startowego.</p>
         <button class="primary-btn" type="button" data-trip-act="dest">Zmień cel</button>
-      </div>
-      ${
-        data.origins?.length
-          ? `<div class="section-block">
-              <div class="section-head"><span class="section-title">Najbliższe przystanki</span></div>
-              <div class="origin-list">
-                ${data.origins
-                  .slice(0, 5)
-                  .map(
-                    (origin) => `
-                      <button class="origin-row" type="button" data-stop="${esc(origin.id)}">
-                        <span class="origin-name">${esc(origin.name)}</span>
-                        <span class="origin-meta">${fmtDistance(origin.distance)}</span>
-                      </button>`
-                  )
-                  .join("")}
-              </div>
-            </div>`
-          : ""
-      }`;
+      </div>`;
   }
 
   return `
     <div class="trip-results-head">
-      <div class="eyebrow">BEZPOŚREDNIE POŁĄCZENIA</div>
+      <div class="eyebrow">POŁĄCZENIA</div>
       <h2 class="trip-results-title">${esc(data.to?.name || state.trip.to?.name || "")}</h2>
-      <p class="trip-results-sub">${connections.length} ${plural(
-        connections.length,
-        "połączenie",
-        "połączenia",
-        "połączeń"
-      )} z ${
-        state.trip.from.mode === "stop"
-          ? "przystanku " + esc(state.trip.from.stop.name)
-          : "najbliższych przystanków"
-      }. Dotknij połączenia, żeby zobaczyć odjazdy.</p>
+      <p class="trip-results-sub">${routes.length} ${plural(
+        routes.length,
+        "propozycja",
+        "propozycje",
+        "propozycji"
+      )} · start: ${esc(tripOriginLabel())}</p>
     </div>
-    ${connections.slice(0, 8).map(tripResultCard).join("")}
+    ${routes.slice(0, 4).map(tripRouteCard).join("")}
     ${
       data.warning
         ? `<div class="notice"><svg class="i"><use href="#i-cloud"></use></svg><span>${esc(
@@ -1953,28 +1957,36 @@ function renderTripResults() {
         : ""
     }`;
 }
-
 async function runTripSearch() {
   const to = state.trip.to;
   if (!to?.id) return;
+  if (state.trip.from.mode === "location" && state.nearbyMode === "empty") {
+    state.trip.loading = false;
+    state.trip.error = null;
+    state.trip.data = null;
+    state.trip.needsOrigin = true;
+    renderTripPage();
+    return;
+  }
+  state.trip.needsOrigin = false;
   const token = ++state.trip.token;
   state.trip.loading = true;
   state.trip.error = null;
   state.trip.data = null;
   renderTripPage();
 
-  const params = new URLSearchParams({ to: to.id });
+  const params = new URLSearchParams({ toId: to.id, count: "4" });
   if (state.trip.from.mode === "stop") {
-    params.set("from", state.trip.from.stop.id);
+    params.set("fromId", state.trip.from.stop.id);
   } else {
-    const center = state.user && !state.locationFar ? state.user : CENTER;
-    params.set("lat", String(center.lat));
-    params.set("lon", String(center.lon));
-    params.set("limit", "10");
+    const center = state.user ?? CENTER;
+    params.set("fromLat", String(center.lat));
+    params.set("fromLon", String(center.lon));
+    params.set("fromName", state.user ? "Moja lokalizacja" : "Centrum Wrocławia");
   }
 
   try {
-    const data = await api(`/api/trip?${params.toString()}`);
+    const data = await api(`/api/plan?${params.toString()}`);
     if (token !== state.trip.token) return;
     state.trip.data = data;
     state.trip.loading = false;
@@ -1991,7 +2003,14 @@ async function runTripSearch() {
 function renderTripPage() {
   const origin = tripOriginLabel();
   const destination = state.trip.to?.name ?? "";
-  const content = state.trip.loading
+  const content = state.trip.needsOrigin
+    ? `<div class="state-card">
+        <div class="state-icon"><svg class="i"><use href="#i-locate"></use></svg></div>
+        <h2>Wybierz przystanek początkowy</h2>
+        <p>W pobliżu nie ma przystanków. Wskaż, skąd chcesz sprawdzić połączenie.</p>
+        <button class="primary-btn" type="button" data-trip-act="origin">Wybierz przystanek</button>
+      </div>`
+    : state.trip.loading
     ? `<div class="skeleton trip"></div><div class="skeleton trip"></div>`
     : state.trip.error
       ? `<div class="state-card">
@@ -2008,7 +2027,7 @@ function renderTripPage() {
     <div class="page-head">
       <div class="eyebrow">WROCŁAW</div>
       <h1 class="page-title">Dokąd?</h1>
-      <p class="page-sub">Wybierz cel. Sprawdzę, z których najbliższych przystanków dojedziesz tam bezpośrednio.</p>
+      <p class="page-sub">Wybierz cel. Sprawdzę najszybsze połączenia — bezpośrednie i z przesiadkami.</p>
     </div>
     <div class="trip-form">
       <button class="trip-field" type="button" data-trip-act="origin">
@@ -2033,19 +2052,6 @@ function renderTripPage() {
     ${content}`;
 }
 
-function openTripConnection(index) {
-  const connection = state.trip.data?.connections?.[index];
-  if (!connection) return;
-  recordTripHabit(state.trip.data?.to ?? state.trip.to, {
-    mode: "stop",
-    stop: connection.from,
-  });
-  switchNav("map");
-  setTimeout(() => {
-    openStop(connection.from.id, { lineFilter: connection.line.id });
-  }, 30);
-}
-
 function onTripClick(event) {
   const target = event.target;
   const action = target.closest("[data-trip-act]")?.dataset.tripAct;
@@ -2068,12 +2074,6 @@ function onTripClick(event) {
     state.trip.to = item;
     recordTripHabit(item, state.trip.from);
     runTripSearch();
-    return;
-  }
-  const connection = target.closest("[data-trip-open]");
-  if (connection) {
-    haptic();
-    openTripConnection(Number(connection.dataset.tripOpen));
     return;
   }
   const stop = target.closest("[data-stop]");
@@ -2544,7 +2544,7 @@ async function api(path) {
 
 function stopDistance(stop) {
   if (!stop) return null;
-  if (state.nearbyMode === "city") return null;
+  if (state.nearbyMode !== "nearby") return null;
   if (state.user && Number.isFinite(stop.x) && Number.isFinite(stop.y)) {
     return Math.round(
       haversineMeters(state.user.lat, state.user.lon, stop.y, stop.x)
