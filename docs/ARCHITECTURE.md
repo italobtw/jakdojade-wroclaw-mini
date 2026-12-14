@@ -84,3 +84,10 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 - The client `api()` has a 25 s timeout; transient failures (network, 502/503/504) keep the sheet in a “Łączę z serwerem” warming state and auto-retry for up to 90 s before showing the error card.
 - Static assets are served with `cache-control: no-cache`; fonts self-hosted.
 - Public repo; no secrets in frontend.
+
+## iOS app (Expo Go)
+
+- `mobile/` is a separate Expo SDK 58 iOS app using Expo Go: Expo Router `NativeTabs` (native Liquid Glass tab bar on iOS 26), `react-native-maps` (Apple Maps, mutedStandard), `@gorhom/bottom-sheet` with three detents (18/49/88%), `expo-glass-effect` (`GlassView` + BlurView fallback), `@expo/ui/swift-ui` (`Host`, segmented `Picker`, glass `Button`) and `expo-symbols`.
+- Calls the same backend. `/api/trains` now returns `stations[]` (up to 3 nearest PKP stations within 15 km, primary 6 departures, others 4) while keeping the legacy `station`/`departures` fields for the Telegram client.
+- Location uses `watchPositionAsync` (15 s / 35 m) and refreshes nearby + trains automatically; no manual reset.
+- Details: [mobile/README.md](../mobile/README.md).

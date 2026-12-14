@@ -1,4 +1,6 @@
-# Jakdojadę Wrocław — Telegram Mini App
+# Jakdojadę Wrocław — Telegram Mini App + iOS (Expo Go)
+
+> **Aplikacja iOS (Expo Go, Liquid Glass):** [mobile/README.md](mobile/README.md)
 
 Minimalna, „cloudy” aplikacja do komunikacji miejskiej we Wrocławiu: tramwaje i autobusy MPK, mapa, lokalizacja, najbliższe przystanki, tablica odjazdów, filtr linii, trasa linii i ulubione.
 
@@ -16,7 +18,7 @@ Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań
 - Wyszukiwarka to **jeden i ten sam input** na mapie i w trybie szukania — od razu z fokusem, bez przeskoku na inne pole.
 - **Dokąd**: prawdziwy planer Jakdojade z przesiadkami; trasa door-to-door, linie, kierunki, przystanki, czasy, przesiadki i spacery.
 - Kliknięcie propozycji trasy pokazuje ją **na mapie**: pełna geometria przejazdów i spacerów, start, cel i podgląd w arkuszu.
-- **Pociągi**: zakładka „Pociągi” w arkuszu mapy (obok „Przystanki”), najbliższy dworzec PKP z odjazdami (Koleo/PKP), numer pociągu, przewoźnik, peron/tor i pinezka dworca na mapie. Gdy nie ma przystanków MPK, ale jest dworzec, arkusz domyślnie otwiera pociągi zamiast pustego „Brak przystanków”.
+- **Pociągi**: zakładka „Pociągi” w arkuszu mapy (obok „Przystanki”), najbliższe dworce PKP z odjazdami (Koleo/PKP), numer pociągu, przewoźnik, peron/tor i pinezki dworców na mapie. `/api/trains` zwraca teraz kilka najbliższych stacji (np. Oleśnica, Oleśnica Rataje, Dąbrowa Oleśnicka). Gdy nie ma przystanków MPK, ale jest dworzec, arkusz domyślnie otwiera pociągi zamiast pustego „Brak przystanków”.
 - Start z wybranego przystanku nie dokleja sztucznego „1 min pieszo do tego samego przystanku”.
 - Możesz ustawić konkretny przystanek początkowy; przy braku przystanków w pobliżu aplikacja poprosi o wybór startu.
 - Podpowiedzi **O tej porze**, **Ostatnio** i **Ulubione** z lokalnej historii.
