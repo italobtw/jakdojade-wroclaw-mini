@@ -33,8 +33,9 @@ EXPO_PUBLIC_API_URL=http://192.168.1.10:8787
 ## Co jest zrobione
 
 - **Mapa**: natywna Apple Maps (`react-native-maps`, `mutedStandard`, ciemny motyw systemowy), własne markery przystanków, limonkowe markery dworców PKP, niebieska kropka użytkownika.
-- **Liquid Glass**: szklany pasek wyszukiwania i przycisk lokalizacji (`GlassView`, fallback `BlurView`), systemowa szklana dolna nawigacja (`NativeTabs` na iOS 26), natywny segmented picker SwiftUI i przyciski glass/glassProminent (`@expo/ui`).
-- **Arkusz z 3 wysokościami** (`@gorhom/bottom-sheet`): 18% / 49% / 88% — można przeciągnąć w dół do bardzo małego podglądu. Kropka użytkownika jest centrowana w widocznym fragmencie mapy między paskiem a arkuszem i wraca na środek po zmianie wysokości.
+- **Liquid Glass / SwiftUI**: pasek wyszukiwania to natywny `TextField` w `@expo/ui/swift-ui` z modifierem `glassEffect` (nie RN TextInput); przycisk lokalizacji i dolna nawigacja to natywne szkło (`GlassView` + `NativeTabs` na iOS 26); segmented picker i przyciski to SwiftUI `Picker`/`Button` (`glass`/`glassProminent`).
+- **Natywny arkusz** (`@expo/ui/swift-ui` `BottomSheet`): systemowy Liquid Glass, natywny drag indicator i detenty `96 pt` / `46%` / `large`. Można go zwinąć prawie całkowicie lub zamknąć gestem; treść arkusza (nagłówek, przystanki, pociągi, empty state) jest zbudowana z komponentów SwiftUI.
+- **Bottom accessory zintegrowany z nawigacją**: nad dolnym tab barem pływa natywny pasek podsumowania („W pobliżu” / „Pociągi w pobliżu”); dotknięcie otwiera arkusz. Tab bar ma `minimizeBehavior="onScrollDown"`, więc accessory potrafi zejść do wersji inline.
 - **Przystanki**: najbliższe 5 przystanków MPK, wyszukiwanie z debounce, szczegóły przystanku z odjazdami na żywo, filtrem linii i trasą linii.
 - **Pociągi**: wiele najbliższych dworców PKP (np. Oleśnica + Oleśnica Rataje + Dąbrowa Oleśnicka), bez zbędnej karty „Tablica” — odjazdy są od razu widoczne. Gdy nie ma przystanków MPK, domyślnie otwiera się zakładka Pociągi i nagłówek „Pociągi w pobliżu”.
 - **Lokalizacja**: `expo-location` z `watchPositionAsync` (15 s / 35 m) — zmiana miejsca sama przełącza tryb i odświeża dane, bez ręcznego resetu.
@@ -52,15 +53,17 @@ mobile/
       trip.tsx         Dokąd (TripScreen)
       favorites.tsx    Ulubione (FavoritesScreen)
     components/
-      MapScreen.tsx    mapa, lokalizacja, wyszukiwarka, bottom sheet
-      MapSheet.tsx     nagłówek, Picker SwiftUI, przystanki, dworce
+      MapScreen.tsx    mapa, lokalizacja, logika panelu
+      SearchBar.tsx    natywny SwiftUI TextField + glassEffect
+      SwiftUIMapSheet.tsx  natywny BottomSheet + cała treść arkusza w SwiftUI
+      NativeSearchOverlay.tsx  wyniki wyszukiwania w SwiftUI
+      MapAccessory.tsx bottom accessory nad tab barem
       StopDetail.tsx   odjazdy, filtr linii, trasa linii, ulubione
       TripScreen.tsx   planer i karty tras
       FavoritesScreen.tsx
-      Glass.tsx        GlassView + fallback BlurView
+      Glass.tsx        GlassView + fallback BlurView (przycisk lokalizacji)
       Icon.tsx         SF Symbols (expo-symbols)
-      NativeControls.tsx  SwiftUI Picker + Button (glass)
-      Transit.tsx      LineBadge, StopRow
+      Transit.tsx      LineBadge, StopRow (ulubione/planer)
     lib/
       api.ts, types.ts, format.ts, theme.ts, storage.ts
 ```
@@ -69,7 +72,7 @@ mobile/
 
 - `npm run typecheck` (TypeScript strict) — OK
 - `npx expo-doctor` — 20/20
-- `npx expo export --platform ios` — bundle iOS buduje się poprawnie (1946 modułów)
+- `npx expo export --platform ios` — bundle iOS buduje się poprawnie
 
 Uwaga: na Windowsie nie da się uruchomić symulatora iOS; finalny wygląd na iPhonie sprawdzasz przez Expo Go.
 

@@ -140,3 +140,10 @@ export type LineRouteResponse = {
   line: { id: string; name: string; type: LineType };
   directions: { heading: string; stops: LineRouteStop[] }[];
 };
+
+export type NearbyState = {
+  mode: 'nearby' | 'city' | 'empty';
+  stops: Stop[];
+};
+
+export type SheetTab = 'stops' | 'trains';

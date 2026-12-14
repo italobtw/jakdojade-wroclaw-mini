@@ -1,17 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
-  FlatList,
-  Keyboard,
   Pressable,
   StyleSheet,
-  Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
-import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
 import MapView, { Marker, type Region } from 'react-native-maps';
@@ -20,23 +15,29 @@ import { useRouter } from 'expo-router';
 
 import { GlassSurface } from './Glass';
 import { Icon } from './Icon';
-import { MapSheet, type NearbyState, type SheetTab } from './MapSheet';
+import { NativeMapSheet, type SheetDetent } from './SwiftUIMapSheet';
+import { NativeSearchBar } from './SearchBar';
+import { NativeSearchOverlay } from './NativeSearchOverlay';
 import { StopDetail } from './StopDetail';
-import { StopRow } from './Transit';
 import { api } from '@/lib/api';
-import { haversineMeters, NEARBY_MAX_METERS, WARSAW_CENTER } from '@/lib/format';
-import { Radius, TAB_BAR_SPACE, useTheme } from '@/lib/theme';
+import { formatDistance, haversineMeters, NEARBY_MAX_METERS, plural, WARSAW_CENTER } from '@/lib/format';
+import { Radius, useTheme } from '@/lib/theme';
 import { useFavorites } from '@/lib/storage';
-import type { Stop, TrainsResponse } from '@/lib/types';
-
-const SNAP_POINTS = ['18%', '49%', '88%'];
-const SNAP_RATIOS = [0.18, 0.49, 0.88];
+import { setPanelSummary, useMapPanel } from '@/lib/mapPanel';
+import type { NearbyState, SheetTab, Stop, TrainsResponse } from '@/lib/types';
 
 type UserPoint = { lat: number; lon: number; accuracy?: number | null };
 
 type MapScreenProps = {
   initialStopId?: string;
 };
+
+function sheetTopFor(detent: SheetDetent, open: boolean, height: number, bottomInset: number) {
+  if (!open) return height - (bottomInset + 136);
+  if (detent === 'small') return height - 96;
+  if (detent === 'large') return height * 0.12;
+  return height * 0.52;
+}
 
 export function MapScreen({ initialStopId }: MapScreenProps) {
   const theme = useTheme();
@@ -46,16 +47,16 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
   const favorites = useFavorites();
 
   const mapRef = useRef<MapView>(null);
-  const sheetRef = useRef<BottomSheet>(null);
-  const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   const locationSub = useRef<Location.LocationSubscription | null>(null);
   const loadSeq = useRef(0);
   const modeRef = useRef<NearbyState['mode']>('city');
   const userRef = useRef<UserPoint | null>(null);
   const handledStopParam = useRef<string | null>(null);
 
+  const { openRequest } = useMapPanel();
   const [mapReady, setMapReady] = useState(false);
-  const [sheetIndex, setSheetIndex] = useState(1);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [sheetDetent, setSheetDetent] = useState<SheetDetent>('medium');
   const [user, setUser] = useState<UserPoint | null>(null);
   const [locating, setLocating] = useState(false);
   const [nearby, setNearby] = useState<NearbyState>({ mode: 'city', stops: [] });
@@ -67,6 +68,7 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
   const [selectedStop, setSelectedStop] = useState<Stop | null>(null);
 
   const [searchOpen, setSearchOpen] = useState(false);
+  const [focusToken, setFocusToken] = useState(0);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Stop[]>([]);
   const [searching, setSearching] = useState(false);
@@ -74,7 +76,20 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
   const topBarTop = insets.top + 8;
   const topBarHeight = 48;
   const visibleTop = topBarTop + topBarHeight + 12;
-  const sheetTop = height * (1 - SNAP_RATIOS[Math.min(2, Math.max(0, sheetIndex))]);
+  const sheetTop = panelOpen
+    ? sheetDetent === 'small'
+      ? height - 96
+      : sheetDetent === 'large'
+        ? height * 0.12
+        : height * 0.52
+    : height - (insets.bottom + 136);
+  const sheetRatioCovered = panelOpen
+    ? sheetDetent === 'small'
+      ? 96 / height
+      : sheetDetent === 'large'
+        ? 0.88
+        : 0.48
+    : (insets.bottom + 136) / height;
 
   const stations = useMemo(() => {
     if (!trains?.ok) return [];
@@ -91,13 +106,21 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
     (
       lat: number,
       lon: number,
-      opts: { delta?: number; animated?: boolean; sheetIndexOverride?: number } = {}
+      opts: {
+        delta?: number;
+        animated?: boolean;
+        sheetDetentOverride?: SheetDetent;
+        panelOpenOverride?: boolean;
+      } = {}
     ) => {
       const map = mapRef.current;
       if (!map) return;
-      const index = opts.sheetIndexOverride ?? sheetIndex;
-      const ratio = SNAP_RATIOS[Math.min(2, Math.max(0, index))];
-      const currentSheetTop = height * (1 - ratio);
+      const currentSheetTop = sheetTopFor(
+        opts.sheetDetentOverride ?? sheetDetent,
+        opts.panelOpenOverride ?? panelOpen,
+        height,
+        insets.bottom
+      );
       const centerY = (visibleTop + currentSheetTop) / 2;
       const latitudeDelta = opts.delta ?? 0.03;
       const longitudeDelta = latitudeDelta * (width / Math.max(1, height));
@@ -112,11 +135,16 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
         map.animateToRegion(region, opts.animated === false ? 0 : 650);
       } catch {}
     },
-    [height, width, sheetIndex, visibleTop]
+    [height, insets.bottom, panelOpen, sheetDetent, visibleTop, width]
   );
 
   const fitNearby = useCallback(
-    (stops: Stop[], point: UserPoint | null, index = sheetIndex) => {
+    (
+      stops: Stop[],
+      point: UserPoint | null,
+      detent: SheetDetent = sheetDetent,
+      open: boolean = panelOpen
+    ) => {
       const map = mapRef.current;
       if (!map || !stops.length) return;
       const points = stops.map((stop) => ({ latitude: stop.y, longitude: stop.x }));
@@ -125,13 +153,13 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
         if (points.length === 1) {
           centerMapOn(points[0].latitude, points[0].longitude, {
             delta: 0.035,
-            sheetIndexOverride: index,
+            sheetDetentOverride: detent,
+            panelOpenOverride: open,
           });
         }
         return;
       }
-      const ratio = SNAP_RATIOS[Math.min(2, Math.max(0, index))];
-      const currentSheetTop = height * (1 - ratio);
+      const currentSheetTop = sheetTopFor(detent, open, height, insets.bottom);
       try {
         map.fitToCoordinates(points, {
           edgePadding: {
@@ -144,7 +172,7 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
         });
       } catch {}
     },
-    [centerMapOn, height, sheetIndex, visibleTop]
+    [centerMapOn, height, insets.bottom, panelOpen, sheetDetent, visibleTop]
   );
 
   const loadData = useCallback(async (center: { lat: number; lon: number }, hasUser: boolean) => {
@@ -293,10 +321,57 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
     if (nearby.mode === 'empty' && user) {
       centerMapOn(user.lat, user.lon, { delta: 0.026, animated: true });
     } else if (nearby.stops.length) {
-      fitNearby(nearby.stops, user, sheetIndex);
+      fitNearby(nearby.stops, user, sheetDetent, panelOpen);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, nearby.mode, nearby.stops, user?.lat, user?.lon, sheetIndex]);
+  }, [mapReady, nearby.mode, nearby.stops, user?.lat, user?.lon, panelOpen, sheetDetent]);
+
+  useEffect(() => {
+    if (openRequest > 0) {
+      setSelectedStop(null);
+      setSheetDetent('medium');
+      setPanelOpen(true);
+    }
+  }, [openRequest]);
+
+  useEffect(() => {
+    const farthest = nearby.stops[nearby.stops.length - 1]?.distance;
+    let summary;
+    if (activeTab === 'trains' && hasTrains) {
+      summary = {
+        title: 'Pociągi w pobliżu',
+        subtitle:
+          stations.length === 1
+            ? ['Najbliższy dworzec PKP', formatDistance(stations[0].distance)]
+                .filter(Boolean)
+                .join(' · ')
+            : `${stations.length} ${plural(stations.length, 'dworzec', 'dworce', 'dworców')} PKP w pobliżu`,
+        icon: 'tram.fill' as const,
+      };
+    } else if (nearby.mode === 'empty') {
+      summary = {
+        title: 'Brak przystanków MPK',
+        subtitle: hasTrains ? 'Pociągi w pobliżu' : 'W promieniu 3 km',
+        icon: hasTrains ? ('tram.fill' as const) : ('map.fill' as const),
+      };
+    } else if (nearby.mode === 'city') {
+      summary = {
+        title: 'Wrocław',
+        subtitle: `Centrum · ${nearby.stops.length} najbliższych`,
+        icon: 'map.fill' as const,
+      };
+    } else {
+      summary = {
+        title: 'W pobliżu',
+        subtitle:
+          `${nearby.stops.length} najbliższych` +
+          (Number.isFinite(farthest) ? ` · do ${formatDistance(farthest)}` : ''),
+        icon: 'map.fill' as const,
+      };
+    }
+    setPanelSummary(summary);
+    return () => setPanelSummary(null);
+  }, [activeTab, hasTrains, nearby, stations]);
 
   useEffect(() => {
     if (!initialStopId) {
@@ -345,16 +420,18 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
   const openStop = useCallback(
     (stop: Stop) => {
       Haptics.selectionAsync().catch(() => {});
-      Keyboard.dismiss();
-      searchRef.current?.blur();
       setSearchOpen(false);
       setQuery('');
       setResults([]);
       setSelectedStop(stop);
-      sheetRef.current?.snapToIndex(2);
-      setSheetIndex(2);
+      setSheetDetent('large');
+      setPanelOpen(true);
       if (Number.isFinite(stop.y) && Number.isFinite(stop.x) && stop.y !== 0) {
-        centerMapOn(stop.y, stop.x, { delta: 0.012, sheetIndexOverride: 2 });
+        centerMapOn(stop.y, stop.x, {
+          delta: 0.012,
+          sheetDetentOverride: 'large',
+          panelOpenOverride: true,
+        });
       }
     },
     [centerMapOn]
@@ -362,8 +439,7 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
 
   const closeStop = useCallback(() => {
     setSelectedStop(null);
-    sheetRef.current?.snapToIndex(1);
-    setSheetIndex(1);
+    setSheetDetent('medium');
   }, []);
 
   const handleLocate = useCallback(async () => {
@@ -373,48 +449,34 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
     if (nearby.mode === 'empty') {
       centerMapOn(point.lat, point.lon, { delta: 0.026 });
     } else if (nearby.stops.length) {
-      fitNearby(nearby.stops, point, sheetIndex);
+      fitNearby(nearby.stops, point, sheetDetent, panelOpen);
     } else {
       centerMapOn(point.lat, point.lon, { delta: 0.035 });
     }
-  }, [centerMapOn, fitNearby, nearby.mode, nearby.stops, requestLocation, sheetIndex]);
+  }, [centerMapOn, fitNearby, nearby.mode, nearby.stops, panelOpen, requestLocation, sheetDetent]);
 
   const openSearch = useCallback(() => {
-    setSearchOpen(true);
     setSelectedStop(null);
-    setTimeout(() => searchRef.current?.focus(), 60);
+    setPanelOpen(false);
+    setSearchOpen(true);
+    setFocusToken((value) => value + 1);
   }, []);
 
   const closeSearch = useCallback(() => {
-    Keyboard.dismiss();
-    searchRef.current?.blur();
     setSearchOpen(false);
     setQuery('');
     setResults([]);
   }, []);
 
-  const handleQuery = useCallback((text: string) => {
-    setQuery(text);
-    if (!searchOpen) setSearchOpen(true);
-  }, [searchOpen]);
-
-  const sheetContent = selectedStop ? (
-    <StopDetail stop={selectedStop} user={user} onBack={closeStop} />
-  ) : (
-    <MapSheet
-      nearby={nearby}
-      trains={trains}
-      activeTab={activeTab}
-      onTabChange={(next) => {
-        setTabTouched(true);
-        setSheetTab(next);
-        Haptics.selectionAsync().catch(() => {});
-      }}
-      onOpenStop={openStop}
-      onSearch={openSearch}
-      onPlan={() => router.navigate('/trip')}
-      loadingTrains={loadingTrains}
-    />
+  const handleQuery = useCallback(
+    (text: string) => {
+      setQuery(text);
+      if (!searchOpen) {
+        setPanelOpen(false);
+        setSearchOpen(true);
+      }
+    },
+    [searchOpen]
   );
 
   const overlayStops: Stop[] = query.trim().length >= 2 ? results : favorites;
@@ -489,13 +551,16 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
                 coordinate={{ latitude: station.lat, longitude: station.lon }}
                 anchor={{ x: 0.5, y: 0.5 }}
                 onPress={() => {
-                  if (sheetIndex === 0) {
-                    sheetRef.current?.snapToIndex(1);
-                    setSheetIndex(1);
+                  setTabTouched(true);
+                  setSheetTab('trains');
+                  if (!panelOpen || sheetDetent === 'small') {
+                    setSheetDetent('medium');
+                    setPanelOpen(true);
                   }
                   centerMapOn(station.lat, station.lon, {
                     delta: 0.018,
-                    sheetIndexOverride: Math.max(1, sheetIndex),
+                    sheetDetentOverride: panelOpen && sheetDetent !== 'small' ? sheetDetent : 'medium',
+                    panelOpenOverride: true,
                   });
                 }}>
                 <View style={[styles.trainPin, { backgroundColor: theme.accent }]}>
@@ -507,32 +572,20 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
       </MapView>
 
       <View style={[styles.topBar, { top: topBarTop }]} pointerEvents="box-none">
-        <GlassSurface style={styles.searchPill} radius={24}>
-          <Icon name="magnifyingglass" size={18} color={theme.text2} />
-          <TextInput
-            ref={searchRef}
-            value={query}
-            onChangeText={handleQuery}
-            onFocus={() => setSearchOpen(true)}
-            placeholder="Szukaj przystanku"
-            placeholderTextColor={theme.text2}
-            style={[styles.searchInput, { color: theme.text }]}
-            autoCorrect={false}
-            autoCapitalize="none"
-            clearButtonMode="never"
-            returnKeyType="search"
-          />
-          {query ? (
-            <Pressable onPress={() => setQuery('')} hitSlop={8}>
-              <Icon name="xmark.circle.fill" size={18} color={theme.text3} />
-            </Pressable>
-          ) : null}
-          {searchOpen ? (
-            <Pressable onPress={closeSearch} hitSlop={8}>
-              <Text style={[styles.cancelText, { color: theme.text }]}>Anuluj</Text>
-            </Pressable>
-          ) : null}
-        </GlassSurface>
+        <NativeSearchBar
+          theme={theme}
+          value={query}
+          onChangeText={handleQuery}
+          searchOpen={searchOpen}
+          focusToken={focusToken}
+          onFocus={() => {
+            setPanelOpen(false);
+            setSelectedStop(null);
+            setSearchOpen(true);
+          }}
+          onCancel={closeSearch}
+          onClear={() => setQuery('')}
+        />
         {!searchOpen ? (
           <GlassSurface style={styles.locateButton} radius={24} interactive>
             <Pressable onPress={handleLocate} style={styles.locatePress}>
@@ -547,75 +600,48 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
       </View>
 
       {searchOpen ? (
-        <View
-          style={[
-            styles.searchPanel,
-            {
-              top: topBarTop + topBarHeight + 8,
-              bottom: insets.bottom + 10,
-              backgroundColor: theme.sheet,
-            },
-          ]}>
-          {overlayTitle ? (
-            <Text style={[styles.searchLabel, { color: theme.text2 }]}>{overlayTitle}</Text>
-          ) : null}
-          {overlayStops.length ? (
-            <FlatList
-              data={overlayStops}
-              keyExtractor={(item) => item.id}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.searchList}
-              renderItem={({ item, index }) => (
-                <StopRow
-                  stop={item}
-                  onPress={() => openStop(item)}
-                  isLast={index === overlayStops.length - 1}
-                />
-              )}
-            />
-          ) : (
-            <View style={styles.searchEmpty}>
-              {searching ? (
-                <ActivityIndicator color={theme.text2} />
-              ) : (
-                <Text style={[styles.searchEmptyText, { color: theme.text2 }]}>
-                  {query.trim().length >= 2
-                    ? 'Nie znaleziono przystanku'
-                    : 'Wpisz nazwę przystanku, żeby wyszukać'}
-                </Text>
-              )}
-            </View>
-          )}
-        </View>
+        <NativeSearchOverlay
+          theme={theme}
+          top={topBarTop + topBarHeight + 8}
+          bottom={insets.bottom + 10}
+          title={overlayTitle}
+          query={query}
+          searching={searching}
+          stops={overlayStops}
+          onPick={openStop}
+        />
       ) : null}
 
-      <BottomSheet
-        ref={sheetRef}
-        index={1}
-        snapPoints={SNAP_POINTS}
-        enableDynamicSizing={false}
-        enablePanDownToClose={false}
-        backgroundStyle={{ backgroundColor: theme.sheet }}
-        handleIndicatorStyle={{ backgroundColor: theme.text3, width: 38 }}
-        onChange={(index) => {
-          if (index >= 0) setSheetIndex(Math.min(2, index));
+      <NativeMapSheet
+        theme={theme}
+        visible={panelOpen}
+        detent={sheetDetent}
+        onVisibleChange={(visible) => {
+          setPanelOpen(visible);
+          if (!visible) setSelectedStop(null);
         }}
-        style={styles.sheet}>
-        <BottomSheetScrollView
-          contentContainerStyle={[
-            styles.sheetContent,
-            { paddingBottom: insets.bottom + TAB_BAR_SPACE + 24 },
-          ]}
-          showsVerticalScrollIndicator={false}>
-          {sheetContent}
-          {loadingNearby && !nearby.stops.length && !stations.length ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator color={theme.text2} />
-            </View>
-          ) : null}
-        </BottomSheetScrollView>
-      </BottomSheet>
+        onDismiss={() => {
+          setPanelOpen(false);
+          setSelectedStop(null);
+        }}
+        onDetentChange={setSheetDetent}
+        nearby={nearby}
+        trains={trains}
+        activeTab={activeTab}
+        onTabChange={(next) => {
+          setTabTouched(true);
+          setSheetTab(next);
+          Haptics.selectionAsync().catch(() => {});
+        }}
+        onOpenStop={openStop}
+        onSearch={openSearch}
+        onPlan={() => {
+          setPanelOpen(false);
+          router.navigate('/trip');
+        }}
+        loadingTrains={loadingTrains}
+        detail={selectedStop ? <StopDetail stop={selectedStop} user={user} onBack={closeStop} /> : null}
+      />
     </View>
   );
 }

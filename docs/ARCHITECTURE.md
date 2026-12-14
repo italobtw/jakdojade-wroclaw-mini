@@ -87,7 +87,7 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 
 ## iOS app (Expo Go)
 
-- `mobile/` is a separate Expo SDK 58 iOS app using Expo Go: Expo Router `NativeTabs` (native Liquid Glass tab bar on iOS 26), `react-native-maps` (Apple Maps, mutedStandard), `@gorhom/bottom-sheet` with three detents (18/49/88%), `expo-glass-effect` (`GlassView` + BlurView fallback), `@expo/ui/swift-ui` (`Host`, segmented `Picker`, glass `Button`) and `expo-symbols`.
+- `mobile/` is a separate Expo SDK 58 iOS app using Expo Go: Expo Router `NativeTabs` (native Liquid Glass tab bar + bottom accessory summary), `react-native-maps` (Apple Maps, mutedStandard), `@expo/ui/swift-ui` native `BottomSheet` with Liquid Glass, drag indicator and detents 96pt / 46% / large, native SwiftUI `TextField` with `glassEffect`, SwiftUI `Picker`/glass `Button` and SwiftUI sheet content; `expo-glass-effect`/`expo-blur` fallback for locate button, and `expo-symbols`.
 - Calls the same backend. `/api/trains` now returns `stations[]` (up to 3 nearest PKP stations within 15 km, primary 6 departures, others 4) while keeping the legacy `station`/`departures` fields for the Telegram client.
 - Location uses `watchPositionAsync` (15 s / 35 m) and refreshes nearby + trains automatically; no manual reset.
 - Details: [mobile/README.md](../mobile/README.md).

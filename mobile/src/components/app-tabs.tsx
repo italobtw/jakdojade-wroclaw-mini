@@ -1,10 +1,14 @@
 import { NativeTabs } from 'expo-router/native-tabs';
+import { MapAccessory } from './MapAccessory';
 import { useTheme } from '@/lib/theme';
 
 export default function AppTabs() {
   const theme = useTheme();
   return (
-    <NativeTabs tintColor={theme.text}>
+    <NativeTabs minimizeBehavior="onScrollDown" tintColor={theme.text}>
+      <NativeTabs.BottomAccessory>
+        <MapAccessory />
+      </NativeTabs.BottomAccessory>
       <NativeTabs.Trigger name="index">
         <NativeTabs.Trigger.Label>Mapa</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf={{ default: 'map', selected: 'map.fill' }} />
