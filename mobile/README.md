@@ -14,7 +14,14 @@ npm install
 npx expo start
 ```
 
-Zeskanuj QR kod w Expo Go na iPhonie. Telefon i komputer powinny być w tej samej sieci (lub użyj `npx expo start --tunnel`).
+**Ważne (Expo Go na iOS, SDK 57+):** musisz być zalogowany na **to samo konto Expo** w terminalu i w aplikacji Expo Go — inaczej telefon zatrzymuje się na „Opening project…”.
+
+```powershell
+npx expo login
+npx expo whoami
+```
+
+W Expo Go: Home → awatar w prawym górnym rogu → zaloguj się tym samym kontem. Potem zeskanuj QR. Telefon i komputer powinny być w tej samej sieci (lub użyj `npx expo start --tunnel`).
 
 Domyślnie aplikacja łączy się z produkcyjnym backendem:
 `https://jakdojade-wroclaw-mini.onrender.com`. Możesz to zmienić przez `EXPO_PUBLIC_API_URL` (np. w `mobile/.env.local`):
@@ -65,3 +72,10 @@ mobile/
 - `npx expo export --platform ios` — bundle iOS buduje się poprawnie (1946 modułów)
 
 Uwaga: na Windowsie nie da się uruchomić symulatora iOS; finalny wygląd na iPhonie sprawdzasz przez Expo Go.
+
+## Logowanie Expo / typowe problemy
+
+- **„Opening project…” w Expo Go**: najczęściej brak logowania w CLI lub w Expo Go (musi być to samo konto). Sprawdź `npx expo whoami`.
+- **Nie widzi serwera**: iOS → Ustawienia → Prywatność i bezpieczeństwo → Sieć lokalna → Expo Go = włączone; wyłącz VPN / Private Relay; lub uruchom `npx expo start --tunnel`.
+- **Windows Firewall**: zezwól Node.js na sieć prywatną.
+- **Expo Go**: w App Store musi być wersja SDK 58 (58.0.9+).
