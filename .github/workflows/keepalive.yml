@@ -2,20 +2,31 @@ name: keepalive
 
 on:
   schedule:
-    # Render usypia po 15 min bez ruchu. Ping co 5 min utrzymuje serwis.
-    - cron: "*/5 * * * *"
+    # Render usypia po 15 min bez ruchu. Cron GitHuba bywa mocno opóźniany,
+    # więc jeden przebieg trzyma serwis obudzony przez ~5h50m, pingując co 4 min.
+    - cron: "0 */6 * * *"
   workflow_dispatch:
+
+concurrency:
+  group: keepalive
+  cancel-in-progress: false
 
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 355
     steps:
-      - name: Ping Render
+      - name: Ping Render every 4 minutes
         env:
-          RENDER_URL: ${{ vars.RENDER_URL }}
+          RENDER_URL: ${{ vars.RENDER_URL || 'https://jakdojade-wroclaw-mini.onrender.com' }}
         run: |
           if [ -z "$RENDER_URL" ]; then
             echo "RENDER_URL is not set; skipping."
             exit 0
           fi
-          curl -fsS "${RENDER_URL%/}/api/status" > /dev/null
+          for i in $(seq 1 87); do
+            curl -fsS --max-time 45 "${RENDER_URL%/}/api/status" > /dev/null || true
+            if [ "$i" -lt 87 ]; then
+              sleep 240
+            fi
+          done

@@ -62,6 +62,7 @@ export const state = {
     data: null,
     error: null,
     token: 0,
+    key: "",
   },
   trainStation: null,
   trainDepartures: [],
@@ -84,6 +85,7 @@ export const state = {
   stopToken: 0,
   nearbyToken: 0,
   warmTimer: null,
+  warmStartedAt: 0,
   refreshTimer: null,
   refreshingStop: false,
   locating: false,
@@ -300,11 +302,23 @@ export function timeDestinationList(limit = 3) {
   return result;
 }
 
-export async function api(path) {
-  const response = await fetch(path, {
-    headers: { accept: "application/json" },
-    cache: "no-store",
-  });
+export async function api(path, { timeout = 25000 } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  let response;
+  try {
+    response = await fetch(path, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+  } catch {
+    const error = new Error("Serwer nie odpowiada");
+    error.status = 0;
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
   let data = null;
   try {
     data = await response.json();

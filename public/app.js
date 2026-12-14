@@ -36,6 +36,16 @@ initTheme();
 bindUi();
 renderStart();
 loadNearby({ fit: true });
+setTimeout(() => {
+  if (
+    state.nav === "map" &&
+    state.view === "list" &&
+    !state.indexProgress &&
+    document.querySelector("#sheet .warming")
+  ) {
+    renderWarming(null, { wake: true });
+  }
+}, 3500);
 setTimeout(() => requestLocation({ silent: true }), 700);
 setInterval(tick, 1000);
 
@@ -485,6 +495,11 @@ async function loadNearby({ fit = false } = {}) {
     state.locationFar = mode === "empty";
     state.nearby = stops.slice(0, NEAREST_LIMIT);
     state.indexProgress = null;
+    state.warmStartedAt = 0;
+    if (state.warmTimer) {
+      clearTimeout(state.warmTimer);
+      state.warmTimer = null;
+    }
     syncUserLayer();
     if (!state.mapStopsLoaded) loadMapStops();
     loadTrains(state.user ?? CENTER);
@@ -504,9 +519,10 @@ async function loadNearby({ fit = false } = {}) {
   } catch (error) {
     if (token !== state.nearbyToken) return;
     if (state.nav !== "map") return;
-    if (error.status === 503) {
-      state.indexProgress = error.data?.progress ?? null;
-      if (error.data?.retryAfter > 120) {
+    const status = Number(error.status) || 0;
+    const retryable = status === 0 || status === 502 || status === 503 || status === 504;
+    if (retryable) {
+      if (status === 503 && error.data?.retryAfter > 120) {
         renderError(
           (error.data.error || "Jakdojade chwilowo ogranicza dostęp") +
             " Odczekaj około " +
@@ -515,14 +531,19 @@ async function loadNearby({ fit = false } = {}) {
         );
         return;
       }
-      renderWarming(state.indexProgress);
-      if (!state.warmTimer) {
-        state.warmTimer = setTimeout(() => {
-          state.warmTimer = null;
-          loadNearby({ fit });
-        }, 1500);
+      const now = Date.now();
+      if (!state.warmStartedAt) state.warmStartedAt = now;
+      if (now - state.warmStartedAt < 90000) {
+        state.indexProgress = status === 503 ? error.data?.progress ?? null : null;
+        renderWarming(state.indexProgress, { wake: status !== 503 });
+        if (!state.warmTimer) {
+          state.warmTimer = setTimeout(() => {
+            state.warmTimer = null;
+            loadNearby({ fit });
+          }, status === 503 ? 1500 : 2500);
+        }
+        return;
       }
-      return;
     }
     renderError(errorText(error));
   }
@@ -532,7 +553,9 @@ function retryNearby() {
     clearTimeout(state.warmTimer);
     state.warmTimer = null;
   }
-  renderWarming(state.indexProgress);
+  state.warmStartedAt = 0;
+  state.indexProgress = null;
+  renderWarming(null);
   loadNearby({ fit: true });
 }
 
@@ -573,21 +596,27 @@ function renderStart() {
   renderWarming({ done: 0, total: 0 });
 }
 
-function renderWarming(progress) {
+function renderWarming(progress, { wake = false } = {}) {
   if (state.view === "stop") return;
   const done = Math.max(0, Number(progress?.done) || 0);
   const total = Math.max(0, Number(progress?.total) || 0);
   const percent = total ? Math.max(4, Math.min(100, Math.round((done / total) * 100))) : 8;
-  const label = total
-    ? `${done} / ${total} linii`
-    : "Pobieram listę linii…";
+  const label = wake
+    ? "Budzę serwer…"
+    : total
+      ? `${done} / ${total} linii`
+      : "Pobieram listę linii…";
+  const heading = wake ? "Łączę z serwerem" : "Przygotowuję przystanki";
+  const copy = wake
+    ? "Serwer po przerwie potrzebuje chwili, żeby się obudzić. Zaraz wracam z przystankami."
+    : "Pierwsze uruchomienie pobiera rozkłady MPK Wrocław. Kolejne starty będą już natychmiastowe.";
 
   sheetScroll.innerHTML = `
     <div class="warming">
       <div class="state-icon"><svg class="i"><use href="#i-cloud"></use></svg></div>
-      <h2>Przygotowuję przystanki</h2>
-      <p>Pierwsze uruchomienie pobiera rozkłady MPK Wrocław. Kolejne starty będą już natychmiastowe.</p>
-      <div class="progress"><span style="width:${percent}%"></span></div>
+      <h2>${heading}</h2>
+      <p>${copy}</p>
+      ${wake ? "" : `<div class="progress"><span style="width:${percent}%"></span></div>`}
       <div class="progress-label">${esc(label)}</div>
     </div>`;
 }
@@ -727,8 +756,12 @@ async function loadTrains(center = state.user ?? CENTER, { force = false } = {})
     if (token !== state.trains.token) return;
     state.trains.error = errorText(error);
   } finally {
-    if (token === state.trains.token) state.trains.loading = false;
-    if (state.nav === "map" && state.view === "list") renderList();
+    if (token === state.trains.token) {
+      state.trains.loading = false;
+      if (state.trains.data && state.nav === "map" && state.view === "list") {
+        renderList();
+      }
+    }
   }
 }
 
@@ -906,6 +939,7 @@ function renderList() {
     : state.nearbyMode === "nearby"
       ? "W pobliżu"
       : "Wrocław";
+  const trainHtml = trainSectionHtml();
 
   sheetScroll.innerHTML = `
     <div class="sheet-head">
@@ -919,11 +953,16 @@ function renderList() {
     </div>
     <div class="sheet-sub">${esc(subtitle)}</div>
     ${quickRailHtml(quick)}
+    ${empty ? trainHtml : ""}
     ${
       empty
         ? `<div class="state-card nearby-empty">
             <div class="state-icon"><svg class="i"><use href="#i-walk"></use></svg></div>
-            <p>Spróbuj wyszukać przystanek albo zaplanuj dojazd z innego miejsca.</p>
+            <p>${
+              trainHtml
+                ? "Brak przystanków MPK w promieniu 3 km. Powyżej masz najbliższe pociągi."
+                : "Spróbuj wyszukać przystanek albo zaplanuj dojazd z innego miejsca."
+            }</p>
             <button class="primary-btn" type="button" data-act="plan-trip">Zaplanuj dojazd</button>
           </div>`
         : list.length
@@ -934,7 +973,7 @@ function renderList() {
               "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
             )
     }
-    ${trainSectionHtml()}`;
+    ${empty ? "" : trainHtml}`;
 }
 
 function stopListHtml(list) {

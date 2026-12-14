@@ -4,7 +4,7 @@ Minimalna, „cloudy” aplikacja do komunikacji miejskiej we Wrocławiu: tramwa
 
 Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań i sesja anonimowa nie są widoczne w przeglądarce. Backend można postawić na zawsze w chmurze, żeby telefon działał bez włączonego komputera.
 
-**Live (Render Free):** https://jakdojade-wroclaw-mini.onrender.com — keepalive przez GitHub Actions utrzymuje instancję aktywną.
+**Live (Render Free):** https://jakdojade-wroclaw-mini.onrender.com — keepalive przez GitHub Actions utrzymuje instancję aktywną, a frontend sam budzi serwer po przerwie.
 
 ## Co potrafi
 
@@ -116,7 +116,7 @@ Koszt: jedna maszyna `shared-cpu-1x` 256 MB + wolumen 1 GB to zwykle kilka dolar
 
 ### Opcja A2 — Render Free + keepalive (bez karty)
 
-Render daje 750 h/mies., 512 MB RAM i HTTPS, ale usypia po 15 min bez ruchu. Jeden serwis 24/7 to około 744 h, więc mieści się w limicie. W repo jest workflow `.github/workflows/keepalive.yml`, który co 5 min pinguje `/api/status` — dzięki temu Render nie zasypia.
+Render daje 750 h/mies., 512 MB RAM i HTTPS, ale usypia po 15 min bez ruchu. Jeden serwis 24/7 to około 744 h, więc mieści się w limicie. W repo jest workflow `.github/workflows/keepalive.yml`: cron startuje go co 6 h, a pojedynczy przebieg pinguje `/api/status` co 4 min przez ~5 h 50 min (GitHub potrafi opóźniać cron, więc krótki ping co 5 min nie wystarczał). Jeśli serwer mimo to zaśnie, frontend pokazuje „Łączę z serwerem” i automatycznie ponawia próbę do ~90 s.
 
 Render:
 

@@ -47,6 +47,7 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 - Fetch the 5 nearest merged stop groups. If the nearest is ≤ 3 km → **nearby mode**: fit user + 5 stops, show their transit icons and the list.
 - If the nearest is > 3 km → **empty mode**: keep the map on the user, show no fake “nearby” list/distances; sheet explains there are no stops within 3 km and links to the planner.
 - If geolocation is unavailable → **city mode**: central Wrocław stops (no user dot).
+- In **empty mode** the nearest PKP train card is placed above the empty-state card, so outside Wrocław the sheet still shows live departures.
 - `/api/map-stops` sends all ~681 merged stops once. At low zoom the overview layer clusters them; at higher zoom it shows small dots, while the nearest stops are larger transit icons. Nearest icons appear from zoom 14. Clusters zoom on tap. Overview dots are excluded where nearest icons are present to avoid duplicates.
 - Platform groups with the same base name within 500 m are merged server-side; aliases preserve old favorite IDs.
 
@@ -78,6 +79,7 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 
 ## Deployment
 
-- Render Free, Node service, auto-deploy from `main`, keepalive workflow every 5 min.
+- Render Free, Node service, auto-deploy from `main`. The keepalive workflow runs a ~5h50 loop pinging every 4 min because GitHub's 5-minute cron is heavily throttled; `README` explains external ping alternatives.
+- The client `api()` has a 25 s timeout; transient failures (network, 502/503/504) keep the sheet in a “Łączę z serwerem” warming state and auto-retry for up to 90 s before showing the error card.
 - Static assets are served with `cache-control: no-cache`; fonts self-hosted.
 - Public repo; no secrets in frontend.
