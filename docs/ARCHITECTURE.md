@@ -44,10 +44,11 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 ## Map algorithm
 
 - Always show the user's blue dot, even outside Wrocław.
+- Camera helper \`centerMapPoint\` places a point at the center of the visible map area (between top chrome and the current sheet height), not the full viewport; it is used by locate/flyTo and re-run when the sheet detent changes in empty mode.
 - Fetch the 5 nearest merged stop groups. If the nearest is ≤ 3 km → **nearby mode**: fit user + 5 stops, show their transit icons and the list.
 - If the nearest is > 3 km → **empty mode**: keep the map on the user, show no fake “nearby” list/distances; sheet explains there are no stops within 3 km and links to the planner.
 - If geolocation is unavailable → **city mode**: central Wrocław stops (no user dot).
-- In **empty mode** the nearest PKP train card is placed above the empty-state card, so outside Wrocław the sheet still shows live departures.
+- **Sheet tabs**: \`Przystanki\` / \`Pociągi\` when a rail station is within 12 km. Empty mode defaults to \`Pociągi\` and titles the sheet “Pociągi w pobliżu” instead of “Brak przystanków”; the MPK empty state is secondary. A train pin on the map opens the station board.
 - `/api/map-stops` sends all ~681 merged stops once. At low zoom the overview layer clusters them; at higher zoom it shows small dots, while the nearest stops are larger transit icons. Nearest icons appear from zoom 14. Clusters zoom on tap. Overview dots are excluded where nearest icons are present to avoid duplicates.
 - Platform groups with the same base name within 500 m are merged server-side; aliases preserve old favorite IDs.
 
@@ -75,7 +76,7 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 - Data comes from Koleo's public web API (\`api.koleo.pl/v2/main\`): station lookup, timetable departures, brand colours and train numbers; no HTML scraping and no API key.
 - Portal Pasażera was evaluated, but its search endpoints use anti-bot challenge tokens; Koleo exposes the same PKP timetable data as JSON and is far more stable.
 - Server-side caching: 45 s for a station/day departure list, 5 min for nearest-station lookup, 24 h for brands.
-- The map sheet shows a compact “POCIĄGI” card for stations within 12 km; the train button in the sheet header opens the full station board with platform/track and a refresh action.
+- The map sheet has a \`Pociągi\` tab for stations within 12 km: station card + next departures; tapping it opens the full station board with platform/track. No manual refresh buttons: the board refreshes every 45 s while visible and preserves scroll.
 
 ## Deployment
 

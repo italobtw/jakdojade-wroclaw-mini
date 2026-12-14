@@ -1,25 +1,33 @@
 import {
   state, CENTER, NEAREST_LIMIT, mapEl, sheet, topChrome, api, lineOverlay,
-  linePanel, tg, themeMedia,
+  linePanel, tg, themeMedia, esc,
 } from "./core.js";
 
 let map = null;
 let stopLayer = null;
 let overviewLayer = null;
 let routeLayer = null;
+let trainLayer = null;
+let trainMarker = null;
 let userLayer = null;
 let mapLightLayer = null;
 let mapDarkLayer = null;
 const markers = new Map();
 
 let stopSelectHandler = null;
+let trainSelectHandler = null;
 
 function selectStop(id) {
   if (typeof stopSelectHandler === "function") stopSelectHandler(id);
 }
 
-function initMap(onStopSelect) {
+function selectTrain(id) {
+  if (typeof trainSelectHandler === "function") trainSelectHandler(id);
+}
+
+function initMap(onStopSelect, onTrainSelect) {
   stopSelectHandler = typeof onStopSelect === "function" ? onStopSelect : null;
+  trainSelectHandler = typeof onTrainSelect === "function" ? onTrainSelect : null;
   if (!window.L || !mapEl) return;
   try {
     map = L.map(mapEl, {
@@ -78,6 +86,7 @@ function initMap(onStopSelect) {
     stopLayer = L.layerGroup();
     stopLayer.addTo(map);
     routeLayer = L.layerGroup().addTo(map);
+    trainLayer = L.layerGroup().addTo(map);
     map.on("zoomend moveend", scheduleMapMode);
     setTimeout(() => {
       try {
@@ -264,8 +273,40 @@ function renderOverview() {
   }
 }
 
+function plotTrainStation() {
+  if (!map || !trainLayer) return;
+  trainLayer.clearLayers();
+  trainMarker = null;
+  if (state.nav !== "map") return;
+  const visible =
+    state.view === "train" ||
+    (state.view === "list" && state.sheetTab === "trains");
+  if (!visible) return;
+  const data = state.trains?.data;
+  const station = data?.ok ? data.station : null;
+  if (!station || !Number.isFinite(station.lat) || !Number.isFinite(station.lon)) {
+    return;
+  }
+  if (Number.isFinite(station.distance) && station.distance > 12000) return;
+  const icon = L.divIcon({
+    className: "map-train-wrap",
+    html: `<div class="map-train-pin"><span class="map-train-icon"><svg class="i"><use href="#i-train"></use></svg></span><span class="map-train-label">${esc(
+      station.name
+    )}</span></div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+  });
+  trainMarker = L.marker([station.lat, station.lon], {
+    icon,
+    keyboard: false,
+    zIndexOffset: 600,
+  }).addTo(trainLayer);
+  trainMarker.on("click", () => selectTrain(station.id));
+}
+
 function updateMapMode() {
   if (!map || state.nav !== "map") return;
+  plotTrainStation();
   if (state.view === "stop" || state.view === "tripPreview" || !lineOverlay.hidden) {
     if (overviewLayer) overviewLayer.clearLayers();
     if (state.view === "tripPreview" && stopLayer) stopLayer.clearLayers();
@@ -283,11 +324,35 @@ function updateMapMode() {
     stopLayer.clearLayers();
   }
 }
+function visibleMapArea() {
+  const height = window.innerHeight;
+  const top = (topChrome?.getBoundingClientRect().bottom ?? 0) + 12;
+  const sheetTop = sheet?.getBoundingClientRect().top ?? height * 0.55;
+  const bottom = Math.max(top + 140, Math.min(height - 70, sheetTop - 12));
+  return {
+    top,
+    bottom,
+    centerY: Math.round(top + (bottom - top) / 2),
+  };
+}
+
+function centerMapPoint(lat, lon, zoom, animate = true) {
+  if (!map) return;
+  try {
+    const size = map.getSize();
+    const { centerY } = visibleMapArea();
+    const point = map.project([lat, lon], zoom);
+    const offset = L.point(size.x / 2, centerY).subtract(
+      L.point(size.x / 2, size.y / 2)
+    );
+    const center = map.unproject(point.subtract(offset), zoom);
+    map.flyTo(center, zoom, { duration: animate ? 0.65 : 0 });
+  } catch {}
+}
+
 function centerOnUser(animate = true) {
   if (!map || !state.user) return;
-  map.flyTo([state.user.lat, state.user.lon], 13, {
-    duration: animate ? 0.65 : 0,
-  });
+  centerMapPoint(state.user.lat, state.user.lon, 13, animate);
 }
 
 function fitStops(stops = []) {
@@ -320,13 +385,7 @@ function fitStops(stops = []) {
 
 function flyToStop(stop) {
   if (!map || !stop) return;
-  const zoom = 16;
-  try {
-    const point = map
-      .project([stop.y, stop.x], zoom)
-      .add([0, Math.round(window.innerHeight * 0.34)]);
-    map.flyTo(map.unproject(point, zoom), zoom, { duration: 0.65 });
-  } catch {}
+  centerMapPoint(stop.y, stop.x, 16, true);
 }
 
 /* ---------------- ui wiring ---------------- */
@@ -468,6 +527,7 @@ export {
   fitStops,
   flyToStop,
   updateStopPins,
+  plotTrainStation as updateTrainPin,
   drawRouteOnMap,
   drawTripOnMap,
   clearRouteOnMap,

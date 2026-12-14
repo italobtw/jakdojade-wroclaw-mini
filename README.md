@@ -16,13 +16,15 @@ Cała komunikacja z Jakdojade idzie przez mały backend Node — podpis żądań
 - Wyszukiwarka to **jeden i ten sam input** na mapie i w trybie szukania — od razu z fokusem, bez przeskoku na inne pole.
 - **Dokąd**: prawdziwy planer Jakdojade z przesiadkami; trasa door-to-door, linie, kierunki, przystanki, czasy, przesiadki i spacery.
 - Kliknięcie propozycji trasy pokazuje ją **na mapie**: pełna geometria przejazdów i spacerów, start, cel i podgląd w arkuszu.
-- **Pociągi**: najbliższy dworzec PKP z odjazdami (Koleo/PKP), numer pociągu, przewoźnik, peron i tor; skrót w nagłówku mapy i pełna tablica po dotknięciu.
+- **Pociągi**: zakładka „Pociągi” w arkuszu mapy (obok „Przystanki”), najbliższy dworzec PKP z odjazdami (Koleo/PKP), numer pociągu, przewoźnik, peron/tor i pinezka dworca na mapie. Gdy nie ma przystanków MPK, ale jest dworzec, arkusz domyślnie otwiera pociągi zamiast pustego „Brak przystanków”.
 - Start z wybranego przystanku nie dokleja sztucznego „1 min pieszo do tego samego przystanku”.
 - Możesz ustawić konkretny przystanek początkowy; przy braku przystanków w pobliżu aplikacja poprosi o wybór startu.
 - Podpowiedzi **O tej porze**, **Ostatnio** i **Ulubione** z lokalnej historii.
 - Odjazdy live, filtr linii, trasa linii z **polilinią na mapie**. Kliknięcie numeru linii przy odjeździe (np. **106**) od razu otwiera jej trasę.
 - Ulubione z podglądem najbliższego odjazdu; automatyczne odświeżanie co 25 s.
-- Solidne, czytelne powierzchnie bez backdrop-filter i bez pływającej atrybucji mapy.
+- Pozycja użytkownika jest wycentrowana w widocznym fragmencie mapy między górnym paskiem a arkuszem (także po zmianie wysokości arkusza).
+- Interfejs: ciepłe tło, karty z cienkim obrysem, akcent limonkowy, szklane (backdrop-filter) pasek wyszukiwania i dolna nawigacja nad mapą.
+- Automatyka: pociągi odświeżają się same, lokalizacja jest śledzona (watchPosition) i sama przełącza widok po zmianie miejsca; bez ręcznego resetu.
 
 Architektura i decyzja o braku frameworka: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 

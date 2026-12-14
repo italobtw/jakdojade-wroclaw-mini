@@ -13,7 +13,7 @@ import {
 import {
   map, initMap, initTheme, applyTheme, syncUserLayer, loadMapStops,
   updateMapMode, centerOnUser, fitStops, flyToStop, updateStopPins,
-  drawRouteOnMap, drawTripOnMap, clearRouteOnMap,
+  drawRouteOnMap, drawTripOnMap, clearRouteOnMap, updateTrainPin,
 } from "./js/map.js";
 import { actions } from "./js/actions.js";
 import { renderTripPage, runTripSearch, onTripClick, tripRouteCard } from "./js/trip.js";
@@ -31,7 +31,7 @@ actions.syncBackButton = syncBackButton;
 /* ---------------- boot ---------------- */
 
 initTelegram();
-initMap((id) => openStop(id));
+initMap((id) => openStop(id), (stationId) => openTrain(stationId));
 initTheme();
 bindUi();
 renderStart();
@@ -48,6 +48,15 @@ setTimeout(() => {
 }, 3500);
 setTimeout(() => requestLocation({ silent: true }), 700);
 setInterval(tick, 1000);
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  if (state.nav !== "map") return;
+  if (state.view === "train") {
+    refreshTrain({ silent: true });
+  } else if (state.view === "list" && state.sheetTab === "trains" && trainData()) {
+    loadTrains(undefined, { force: true });
+  }
+}, 45000);
 
 /* ---------------- telegram ---------------- */
 
@@ -144,6 +153,7 @@ function switchNav(nav) {
   tripPage.hidden = nav !== "trip";
   favPage.hidden = nav !== "favs";
   if (nav === "map") {
+    searchInput.placeholder = "Szukaj przystanku";
     setTimeout(() => {
       try {
         map?.invalidateSize();
@@ -188,7 +198,11 @@ function getSheetMetrics() {
   const navTop = tabbar?.getBoundingClientRect().top ?? window.innerHeight;
   const topBottom = topChrome?.getBoundingClientRect().bottom ?? 0;
   const max = Math.max(240, Math.round(navTop - 10 - (topBottom + 8)));
-  const empty = state.nearbyMode === "empty";
+  const trainSheet =
+    state.nearbyMode === "empty" &&
+    state.sheetTab === "trains" &&
+    Boolean(trainData());
+  const empty = state.nearbyMode === "empty" && !trainSheet;
   const base = empty ? 300 : Math.round(max * 0.62);
   const medium = Math.min(max, Math.max(empty ? 300 : 260, base));
   return { max, medium };
@@ -203,6 +217,14 @@ function setSheetDetent(detent, { animate = true } = {}) {
   sheet.style.height = `${height}px`;
   sheet.classList.toggle("large", next === "large");
   updateStopPins();
+  if (
+    state.nav === "map" &&
+    state.view === "list" &&
+    state.nearbyMode === "empty" &&
+    state.user
+  ) {
+    requestAnimationFrame(() => centerOnUser(false));
+  }
   if (!animate) {
     requestAnimationFrame(() => {
       sheet.style.transition = "";
@@ -325,14 +347,34 @@ function bindUi() {
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.view === "stop") {
+    if (document.visibilityState !== "visible") return;
+    if (state.view === "stop") {
       refreshStop({ silent: true });
+    } else if (state.view === "train") {
+      refreshTrain({ silent: true });
+    } else if (state.nav === "map" && state.view === "list") {
+      if (state.sheetTab === "trains" && trainData()) {
+        loadTrains(undefined, { force: true });
+      }
+      loadNearby({ preserveScroll: true });
     }
   });
 }
 
 function onSheetClick(event) {
   const target = event.target;
+
+  const tabButton = target.closest("[data-sheet-tab]");
+  if (tabButton) {
+    state.sheetTab = tabButton.dataset.sheetTab === "trains" ? "trains" : "stops";
+    state.sheetTabTouched = true;
+    haptic();
+    renderList();
+    sheetScroll.scrollTop = 0;
+    setSheetDetent("medium");
+    updateMapMode();
+    return;
+  }
 
   const stopButton = target.closest("[data-stop]");
   if (stopButton) {
@@ -387,6 +429,10 @@ function onSheetClick(event) {
     switchNav("trip");
     return;
   }
+  if (action === "focus-search") {
+    openSearch("stop");
+    return;
+  }
   if (action === "locate") {
     requestLocation();
     return;
@@ -404,6 +450,50 @@ function onSheetClick(event) {
 }
 
 /* ---------------- location ---------------- */
+
+let locationWatchId = null;
+let lastWatchAt = 0;
+
+function startLocationWatch() {
+  if (locationWatchId !== null || !navigator.geolocation?.watchPosition) return;
+  lastWatchAt = Date.now();
+  locationWatchId = navigator.geolocation.watchPosition(
+    (position) => {
+      const now = Date.now();
+      if (now - lastWatchAt < 15000) return;
+      const lat = position.coords.latitude;
+      const lon = position.coords.longitude;
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      if (state.user) {
+        const moved = haversineMeters(state.user.lat, state.user.lon, lat, lon);
+        if (moved < 35) return;
+      }
+      lastWatchAt = now;
+      state.user = {
+        lat,
+        lon,
+        accuracy: position.coords.accuracy,
+      };
+      if (state.nav === "map" && state.view !== "list") {
+        syncUserLayer();
+        return;
+      }
+      loadNearby({
+        fit:
+          state.nav === "map" &&
+          state.view === "list" &&
+          state.nearbyMode === "empty",
+        preserveScroll: true,
+      }).then(() => {
+        if (state.nav === "trip" && state.trip.from.mode === "location") {
+          renderTripPage();
+        }
+      });
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 15000, timeout: 30000 }
+  );
+}
 
 function requestLocation({ silent = false } = {}) {
   if (state.locating) return;
@@ -423,12 +513,14 @@ function requestLocation({ silent = false } = {}) {
         lon: position.coords.longitude,
         accuracy: position.coords.accuracy,
       };
+      state.sheetTabTouched = false;
+      startLocationWatch();
       if (state.warmTimer) {
         clearTimeout(state.warmTimer);
         state.warmTimer = null;
       }
       loadNearby({
-        fit: state.nav === "map" && state.view !== "stop",
+        fit: state.nav === "map" && state.view === "list",
       }).then(() => {
         if (state.nav === "trip" && state.trip.from.mode === "location") {
           renderTripPage();
@@ -459,7 +551,7 @@ function requestLocation({ silent = false } = {}) {
 
 /* ---------------- nearby / list ---------------- */
 
-async function loadNearby({ fit = false } = {}) {
+async function loadNearby({ fit = false, preserveScroll = false } = {}) {
   const token = ++state.nearbyToken;
   const fetchStops = async (lat, lon) => {
     const url =
@@ -491,6 +583,7 @@ async function loadNearby({ fit = false } = {}) {
     }
     if (token !== state.nearbyToken) return;
 
+    if (state.nearbyMode !== mode) state.sheetTabTouched = false;
     state.nearbyMode = mode;
     state.locationFar = mode === "empty";
     state.nearby = stops.slice(0, NEAREST_LIMIT);
@@ -509,7 +602,11 @@ async function loadNearby({ fit = false } = {}) {
       updateStopPins();
       return;
     }
-    renderList();
+    if (state.view !== "list") {
+      updateMapMode();
+      return;
+    }
+    renderList({ preserveScroll });
     setSheetDetent(state.sheetDetent, { animate: false });
     updateMapMode();
     if (fit) {
@@ -662,65 +759,93 @@ function quickRailHtml(list) {
 
 /* ---------------- trains ---------------- */
 
-function trainMiniRow(departure) {
+function trainData() {
+  const data = state.trains.data;
+  if (!data?.ok || !data.station) return null;
+  if (Number.isFinite(data.station.distance) && data.station.distance > 12000) {
+    return null;
+  }
+  return {
+    station: data.station,
+    departures: Array.isArray(data.departures) ? data.departures : [],
+  };
+}
+
+function trainRow(departure, { board = false } = {}) {
   const color = departure.brandColor || "var(--label)";
-  const platform = departure.platform ? `P${departure.platform}` : "";
+  const textColor = departure.brandTextColor || "#ffffff";
+  const meta = [departure.train, departure.name]
+    .filter(Boolean)
+    .map((item) => esc(item))
+    .join(" · ");
+  const platformLabel = String(departure.platform ?? "").trim();
+  const platform = platformLabel
+    ? `<span class="train-platform"><b>${esc(
+        platformLabel
+      )}</b><span>${
+        departure.track
+          ? `tor ${esc(departure.track)}`
+          : platformLabel.toUpperCase() === "BUS"
+            ? "bus"
+            : "peron"
+      }</span></span>`
+    : "";
   return `
-    <div class="train-mini-row">
-      <b>${fmtTime(departure.time)}</b>
+    <div class="train-row${board ? " train-row-board" : ""}">
+      <div class="train-when">
+        <b>${fmtTime(departure.time)}</b>
+        <span>${countdown(departure.time)}</span>
+      </div>
       <span class="train-brand" style="background:${esc(color)};color:${esc(
-        departure.brandTextColor || "#ffffff"
-      )}">${esc(
-        departure.brand || "PKP"
-      )}</span>
-      <span class="train-dest">${esc(departure.destination || "Kierunek")}</span>
-      <span class="train-platform">${esc(platform)}</span>
+        textColor
+      )}">${esc(departure.brand || "PKP")}</span>
+      <div class="train-info">
+        <div class="train-dest">${esc(departure.destination || "Kierunek")}</div>
+        <div class="train-meta">${meta}</div>
+      </div>
+      ${platform}
     </div>`;
 }
 
-function trainQuickHtml() {
-  const data = state.trains.data;
-  if (!data?.ok || !data.station || !data.departures?.length) return "";
-  if (Number.isFinite(data.station.distance) && data.station.distance > 12000) {
-    return "";
-  }
-  return `<button class="icon-btn" type="button" data-train-station="${esc(
-    data.station.id
-  )}" aria-label="Pociągi ${esc(data.station.name)}">
-    <svg class="i"><use href="#i-train"></use></svg>
-  </button>`;
+function trainTabsHtml(train, active) {
+  if (!train) return "";
+  const tab = (id, label) => `
+    <button class="sheet-tab${active === id ? " active" : ""}" type="button" role="tab" aria-selected="${
+      active === id
+    }" data-sheet-tab="${id}">${label}</button>`;
+  return `<div class="sheet-tabs" role="tablist" aria-label="Widok mapy">
+    ${tab("stops", "Przystanki")}
+    ${tab("trains", "Pociągi")}
+  </div>`;
 }
 
-function trainSectionHtml() {
-  const data = state.trains.data;
-  if (!data?.ok || !data.station || !data.departures?.length) return "";
-  if (
-    Number.isFinite(data.station.distance) &&
-    data.station.distance > 12000
-  ) {
-    return "";
-  }
-  const station = data.station;
-  const deps = data.departures.slice(0, 3);
+function trainPanelHtml(train) {
+  const station = train.station;
+  const deps = train.departures.slice(0, 6);
+  const distance = Number.isFinite(station.distance)
+    ? fmtDistance(station.distance)
+    : "";
+  const meta = ["Dworzec PKP", distance].filter(Boolean).join(" · ");
   return `
-    <section class="train-block" aria-label="Pociągi w pobliżu">
-      <div class="train-block-head">
-        <span class="eyebrow">POCIĄGI</span>
-        <span class="train-source">Koleo</span>
-      </div>
-      <button class="train-card" type="button" data-train-station="${esc(
+    <section class="train-panel" aria-label="Pociągi z najbliższego dworca">
+      <button class="station-card" type="button" data-train-station="${esc(
         station.id
       )}">
-        <div class="train-card-head">
-          <span class="train-icon"><svg class="i"><use href="#i-train"></use></svg></span>
-          <span class="train-card-copy">
-            <b>${esc(station.name)}</b>
-            <small>${esc(fmtDistance(station.distance))} · dane PKP</small>
-          </span>
-          <svg class="i chev"><use href="#i-chev"></use></svg>
-        </div>
-        <div class="train-mini">${deps.map(trainMiniRow).join("")}</div>
+        <span class="station-badge"><svg class="i"><use href="#i-train"></use></svg></span>
+        <span class="station-copy">
+          <span class="station-name">${esc(station.name)}</span>
+          <span class="station-meta">${esc(meta)}</span>
+        </span>
+        <span class="station-action">Tablica<svg class="i"><use href="#i-chev"></use></svg></span>
       </button>
+      <div class="train-list-card">
+        ${
+          deps.length
+            ? deps.map((departure) => trainRow(departure)).join("")
+            : `<div class="train-empty">Brak najbliższych odjazdów z tego dworca.</div>`
+        }
+      </div>
+      <div class="train-foot">Dane: Koleo / PKP · odświeżane automatycznie</div>
     </section>`;
 }
 
@@ -752,6 +877,7 @@ async function loadTrains(center = state.user ?? CENTER, { force = false } = {})
     state.trains.error = data.ok
       ? null
       : data.warning || "Pociągi chwilowo niedostępne";
+    updateTrainPin();
   } catch (error) {
     if (token !== state.trains.token) return;
     state.trains.error = errorText(error);
@@ -759,37 +885,14 @@ async function loadTrains(center = state.user ?? CENTER, { force = false } = {})
     if (token === state.trains.token) {
       state.trains.loading = false;
       if (state.trains.data && state.nav === "map" && state.view === "list") {
-        renderList();
+        const top = sheetScroll.scrollTop;
+        renderList({ preserveScroll: true });
+        sheetScroll.scrollTop = top;
+        if (state.nearbyMode === "empty") setSheetDetent("medium");
+        updateMapMode();
       }
     }
   }
-}
-
-function trainRow(departure) {
-  const color = departure.brandColor || "var(--label)";
-  const platform = departure.platform
-    ? `Peron ${departure.platform}${departure.track ? ` · tor ${departure.track}` : ""}`
-    : "";
-  const meta = [departure.train, departure.name, platform]
-    .filter(Boolean)
-    .map((item) => esc(item))
-    .join(" · ");
-  return `
-    <div class="dep train-dep">
-      <span class="dep-badge train" style="background:${esc(color)};color:${esc(
-        departure.brandTextColor || "#ffffff"
-      )}">${esc(
-        departure.brand || "PKP"
-      )}</span>
-      <div class="dep-main">
-        <div class="dep-heading">${esc(departure.destination || "Kierunek")}</div>
-        <div class="dep-sub">${meta}</div>
-      </div>
-      <div class="dep-time">
-        <b>${fmtTime(departure.time)}</b>
-        <span>${countdown(departure.time)}</span>
-      </div>
-    </div>`;
 }
 
 function renderTrain() {
@@ -803,38 +906,35 @@ function renderTrain() {
           state.trainError
         )}</p><button class="primary-btn" type="button" data-act="train-refresh">Spróbuj ponownie</button></div>`
       : deps.length
-        ? deps.map(trainRow).join("")
-        : `<div class="state-card"><p>Brak najbliższych odjazdów.</p><button class="primary-btn" type="button" data-act="train-refresh">Odśwież</button></div>`;
+        ? deps.map((departure) => trainRow(departure, { board: true })).join("")
+        : `<div class="train-empty">Brak najbliższych odjazdów z tego dworca.</div>`;
   const distance = Number.isFinite(station.distance)
     ? fmtDistance(station.distance)
     : "";
-  const meta = [distance, deps.length ? `${deps.length} najbliższych` : "", "Dane: Koleo"]
-    .filter(Boolean)
-    .join(" · ");
+  const meta = [distance, "Dane: Koleo"].filter(Boolean).join(" · ");
   sheetScroll.innerHTML = `
-    <div class="stop-hero">
-      <div class="stop-hero-top">
+    <div class="train-hero">
+      <div class="train-hero-top">
         <button class="icon-btn" type="button" data-act="train-back" aria-label="Wróć">
           <svg class="i"><use href="#i-back"></use></svg>
         </button>
-        <span class="spacer"></span>
-        <button class="icon-btn" type="button" data-act="train-refresh" aria-label="Odśwież pociągi">
-          <svg class="i"><use href="#i-refresh"></use></svg>
-        </button>
       </div>
-      <div class="eyebrow">POCIĄGI · PKP</div>
+      <div class="eyebrow">DWORZEC PKP</div>
       <h1 class="stop-title">${esc(station.name)}</h1>
       <div class="stop-meta">${esc(meta)}</div>
     </div>
-    <div class="train-list">${list}</div>`;
+    <div class="train-board">${list}</div>
+    <div class="train-foot">Odświeżane automatycznie</div>`;
 }
 
-async function refreshTrain() {
+async function refreshTrain({ silent = false } = {}) {
   if (!state.trainStation || state.trainLoading) return;
   const token = ++state.trainToken;
-  state.trainLoading = true;
-  state.trainError = null;
-  renderTrain();
+  if (!silent) {
+    state.trainLoading = true;
+    state.trainError = null;
+    renderTrain();
+  }
   try {
     const params = new URLSearchParams({
       stationId: String(state.trainStation.id),
@@ -843,33 +943,42 @@ async function refreshTrain() {
     const data = await api(`/api/trains?${params.toString()}`);
     if (token !== state.trainToken) return;
     if (data.ok) {
-      state.trainStation = data.station;
+      state.trainStation = {
+        ...data.station,
+        distance: state.trainStation.distance ?? data.station.distance ?? null,
+      };
       state.trainDepartures = data.departures;
       state.trainUpdatedAt = data.fetchedAt ?? Date.now();
-    } else {
+      state.trainError = null;
+    } else if (!silent) {
       state.trainError = data.warning || "Pociągi chwilowo niedostępne";
     }
   } catch (error) {
     if (token !== state.trainToken) return;
-    state.trainError = errorText(error);
+    if (!silent) state.trainError = errorText(error);
   } finally {
     if (token === state.trainToken) {
       state.trainLoading = false;
-      if (state.view === "train") renderTrain();
+      if (state.view === "train") {
+        const top = sheetScroll.scrollTop;
+        renderTrain();
+        sheetScroll.scrollTop = top;
+      }
     }
   }
 }
 
 function openTrain(stationId) {
   clearRouteOnMap();
-  const station =
-    state.trains.data?.station?.id === stationId
-      ? state.trains.data.station
-      : { id: stationId, name: "Pociągi", distance: null };
+  const matches =
+    state.trains.data?.station &&
+    String(state.trains.data.station.id) === String(stationId);
+  const station = matches
+    ? state.trains.data.station
+    : { id: stationId, name: "Pociągi", distance: null };
   state.view = "train";
   state.trainStation = { ...station };
-  state.trainDepartures =
-    state.trains.data?.station?.id === stationId ? state.trains.data.departures : [];
+  state.trainDepartures = matches ? state.trains.data.departures : [];
   state.trainError = null;
   state.trainLoading = false;
   sheet.classList.remove("stop-mode");
@@ -881,7 +990,7 @@ function openTrain(stationId) {
   if (Number.isFinite(station.lat) && Number.isFinite(station.lon)) {
     flyToStop({ y: station.lat, x: station.lon });
   }
-  refreshTrain();
+  refreshTrain({ silent: state.trainDepartures.length > 0 });
 }
 
 /* ---------------- trip preview ---------------- */
@@ -914,66 +1023,84 @@ function openTripPreview(index) {
   haptic();
 }
 
-function renderList() {
+function renderList({ preserveScroll = false } = {}) {
   const list = state.nearby;
   const empty = state.nearbyMode === "empty";
   const quick = empty ? [] : quickAccessStops();
   const farthest = list[list.length - 1]?.distance;
+  const train = trainData();
 
+  if (train && !state.sheetTabTouched) {
+    state.sheetTab = empty ? "trains" : "stops";
+  }
+  const activeTab = train && state.sheetTab === "trains" ? "trains" : "stops";
+
+  let title;
   let subtitle;
-  if (empty) {
+  if (activeTab === "trains") {
+    title = "Pociągi w pobliżu";
+    const distance = fmtDistance(train.station.distance);
+    subtitle = ["Najbliższy dworzec PKP", distance].filter(Boolean).join(" · ");
+  } else if (empty) {
+    title = "Brak przystanków MPK";
     subtitle = "W promieniu 3 km";
-  } else if (!list.length) {
-    subtitle = "Brak przystanków w pobliżu";
   } else if (state.nearbyMode === "city") {
+    title = "Wrocław";
     subtitle = "Centrum · " + list.length + " najbliższych";
   } else {
+    title = "W pobliżu";
     subtitle =
       list.length +
       " najbliższych" +
       (Number.isFinite(farthest) ? " · do " + fmtDistance(farthest) : "");
   }
 
-  const title = empty
-    ? "Brak przystanków"
-    : state.nearbyMode === "nearby"
-      ? "W pobliżu"
-      : "Wrocław";
-  const trainHtml = trainSectionHtml();
+  let content;
+  if (activeTab === "trains") {
+    content = trainPanelHtml(train);
+  } else if (empty) {
+    content = `
+      <div class="empty-state">
+        <div class="empty-icon"><svg class="i"><use href="${
+          train ? "#i-train" : "#i-search"
+        }"></use></svg></div>
+        <h2>${
+          train
+            ? "Brak przystanków MPK w pobliżu"
+            : "Brak przystanków w pobliżu"
+        }</h2>
+        <p>${
+          train
+            ? "Najbliższy dworzec PKP jest w zakładce Pociągi."
+            : "Poszukaj przystanku w innym miejscu albo zaplanuj dojazd."
+        }</p>
+        <div class="empty-actions">
+          <button class="secondary-btn" type="button" data-act="focus-search">Szukaj przystanku</button>
+          <button class="primary-btn" type="button" data-act="plan-trip">Zaplanuj dojazd</button>
+        </div>
+      </div>`;
+  } else if (list.length) {
+    content = `<div class="stop-list">${list.map(stopCard).join("")}</div>`;
+  } else {
+    content = emptyState(
+      "i-cloud",
+      "Brak przystanków",
+      "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
+    );
+  }
 
+  const scrollTop = sheetScroll.scrollTop;
   sheetScroll.innerHTML = `
     <div class="sheet-head">
-      <h1 class="sheet-title">${esc(title)}</h1>
-      <div class="sheet-head-actions">
-        ${trainQuickHtml()}
-        <button class="icon-btn" type="button" data-act="refresh-nearby" aria-label="Odśwież przystanki">
-          <svg class="i"><use href="#i-refresh"></use></svg>
-        </button>
+      <div class="sheet-head-copy">
+        <h1 class="sheet-title">${esc(title)}</h1>
+        <div class="sheet-sub">${esc(subtitle)}</div>
       </div>
     </div>
-    <div class="sheet-sub">${esc(subtitle)}</div>
-    ${quickRailHtml(quick)}
-    ${empty ? trainHtml : ""}
-    ${
-      empty
-        ? `<div class="state-card nearby-empty">
-            <div class="state-icon"><svg class="i"><use href="#i-walk"></use></svg></div>
-            <p>${
-              trainHtml
-                ? "Brak przystanków MPK w promieniu 3 km. Powyżej masz najbliższe pociągi."
-                : "Spróbuj wyszukać przystanek albo zaplanuj dojazd z innego miejsca."
-            }</p>
-            <button class="primary-btn" type="button" data-act="plan-trip">Zaplanuj dojazd</button>
-          </div>`
-        : list.length
-          ? `<div class="stop-list">${list.map(stopCard).join("")}</div>`
-          : emptyState(
-              "i-cloud",
-              "Brak przystanków",
-              "Nie udało się znaleźć przystanków. Spróbuj odświeżyć."
-            )
-    }
-    ${empty ? "" : trainHtml}`;
+    ${train ? trainTabsHtml(train, activeTab) : ""}
+    ${activeTab === "stops" ? quickRailHtml(quick) : ""}
+    ${content}`;
+  if (preserveScroll) sheetScroll.scrollTop = scrollTop;
 }
 
 function stopListHtml(list) {

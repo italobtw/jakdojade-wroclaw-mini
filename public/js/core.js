@@ -38,6 +38,8 @@ export const state = {
   nav: "map",
   view: "list",
   sheetDetent: "medium",
+  sheetTab: "stops",
+  sheetTabTouched: false,
   user: null,
   nearby: [],
   nearbyMode: "city",
