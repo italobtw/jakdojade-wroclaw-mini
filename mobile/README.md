@@ -30,6 +30,23 @@ Domyślnie aplikacja łączy się z produkcyjnym backendem:
 EXPO_PUBLIC_API_URL=http://192.168.1.10:8787
 ```
 
+## Praca poza domem (Expo Go przez internet)
+
+Expo Go zawsze łączy się z serwerem Metro na komputerze. Poza domem użyj tunelu:
+
+```powershell
+cd mobile
+npm run tunnel
+# czyli: npx expo start --tunnel --clear
+```
+
+1. Zostaw komputer włączony i terminal otwarty (wyłącz usypianie).
+2. CLI wypisze QR oraz adres `exp://...` / `https://...`. Zeskanuj QR albo skopiuj adres i otwórz go na telefonie w Expo Go (ten sam adres działa na danych komórkowych).
+3. Telefon i Expo Go muszą być na tym samym koncie Expo co CLI (`npx expo whoami`).
+4. Tunnel działa tylko dopóki terminal żyje; po restarcie adres może się zmienić.
+
+Jeśli komputer jest wyłączony, Expo Go nie ma skąd pobrać JS — wtedy potrzebny jest build aplikacji (EAS Build / TestFlight) albo stale działający komputer/VPS z Metro.
+
 ## Co jest zrobione
 
 - **Mapa**: natywna Apple Maps (`react-native-maps`, `mutedStandard`, ciemny motyw systemowy), własne markery przystanków, limonkowe markery dworców PKP, niebieska kropka użytkownika.
