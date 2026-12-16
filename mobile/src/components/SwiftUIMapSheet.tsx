@@ -9,6 +9,7 @@ import {
   HStack,
   Image,
   Picker,
+  ProgressView,
   RNHostView,
   ScrollView,
   Spacer,
@@ -43,7 +44,7 @@ import type { NearbyState, RailStationBoard, SheetTab, Stop, TrainDeparture, Tra
 
 export type SheetDetent = 'small' | 'medium' | 'large';
 
-const SMALL_DETENT: PresentationDetent = { height: 96 };
+const SMALL_DETENT: PresentationDetent = { height: 132 };
 const MEDIUM_DETENT: PresentationDetent = { fraction: 0.48 };
 const LARGE_DETENT: PresentationDetent = 'large';
 const SHEET_DETENTS: PresentationDetent[] = [SMALL_DETENT, MEDIUM_DETENT, LARGE_DETENT];
@@ -63,6 +64,7 @@ type NativeMapSheetProps = {
   onSearch: () => void;
   onPlan: () => void;
   loadingTrains: boolean;
+  loadingNearby?: boolean;
   detail?: ReactElement | null;
 };
 
@@ -126,6 +128,8 @@ function MapPanelContent({
   onOpenStop,
   onSearch,
   onPlan,
+  loadingTrains,
+  loadingNearby,
   detail,
 }: NativeMapSheetProps) {
   if (detail) {
@@ -208,9 +212,11 @@ function MapPanelContent({
         ) : null}
 
         {tab === 'trains' ? (
-          <SwiftTrains stations={stations} theme={theme} />
+          <SwiftTrains stations={stations} theme={theme} loading={loadingTrains} />
         ) : nearby.mode === 'empty' ? (
           <SwiftEmpty theme={theme} hasTrains={hasTrains} onSearch={onSearch} onPlan={onPlan} />
+        ) : loadingNearby && !nearby.stops.length ? (
+          <SwiftLoading theme={theme} label="Szukam przystanków…" />
         ) : (
           <SwiftStopList stops={nearby.stops} theme={theme} onOpenStop={onOpenStop} />
         )}
@@ -299,13 +305,34 @@ export function SwiftStopList({
   );
 }
 
+function SwiftLoading({ theme, label }: { theme: AppColors; label: string }) {
+  return (
+    <VStack
+      spacing={10}
+      alignment="center"
+      modifiers={[frame({ maxWidth: 1000, alignment: 'center' }), padding({ vertical: 28 })]}>
+      <ProgressView />
+      <Text modifiers={[font({ size: 13 }), foregroundStyle(theme.text2)]}>{label}</Text>
+    </VStack>
+  );
+}
+
 function SwiftTrains({
   stations,
   theme,
+  loading,
 }: {
   stations: RailStationBoard[];
   theme: AppColors;
+  loading?: boolean;
 }) {
+  if (!stations.length) {
+    return loading ? (
+      <SwiftLoading theme={theme} label="Szukam pociągów…" />
+    ) : (
+      <SwiftEmpty theme={theme} hasTrains={false} onSearch={() => {}} onPlan={() => {}} />
+    );
+  }
   return (
     <VStack spacing={20} alignment="leading">
       {stations.map((station) => (
@@ -365,15 +392,30 @@ function SwiftTrainRow({
   const meta = [departure.train, departure.name].filter(Boolean).join(' · ');
   const platform = String(departure.platform ?? '').trim();
   const isBus = platform.toUpperCase() === 'BUS';
-  const sub = departure.track ? `tor ${departure.track}` : isBus ? 'bus' : 'peron';
+  const canceled = Boolean(departure.canceled);
+  const delayMinutes = Math.max(0, Math.round((departure.delaySeconds ?? 0) / 60));
+  const expected = departure.expectedTime ?? departure.time;
+  const sub = departure.platformChanged
+    ? 'zmiana peronu'
+    : departure.track
+      ? `tor ${departure.track}`
+      : isBus
+        ? 'bus'
+        : 'peron';
+  const timeSub = canceled
+    ? 'odwołany'
+    : delayMinutes > 0
+      ? `+${delayMinutes} min`
+      : countdown(expected);
+  const delayColor = canceled ? '#FF3B30' : delayMinutes > 0 ? theme.bus : theme.text2;
   return (
     <HStack spacing={10} modifiers={[padding({ vertical: 10 }), frame({ maxWidth: 1000, alignment: 'leading' })]}>
-      <VStack spacing={1} alignment="leading" modifiers={[frame({ width: 46, alignment: 'leading' })]}>
+      <VStack spacing={1} alignment="leading" modifiers={[frame({ width: 48, alignment: 'leading' })]}>
         <Text modifiers={[font({ size: 14, weight: 'bold' }), foregroundStyle(theme.text)]}>
-          {formatTime(departure.time)}
+          {canceled ? '—' : formatTime(expected)}
         </Text>
-        <Text modifiers={[font({ size: 10.5 }), foregroundStyle(theme.text2)]}>
-          {countdown(departure.time)}
+        <Text modifiers={[font({ size: 10.5, weight: delayMinutes > 0 || canceled ? 'semibold' : 'regular' }), foregroundStyle(delayColor)]}>
+          {timeSub}
         </Text>
       </VStack>
       <Text
@@ -390,7 +432,7 @@ function SwiftTrainRow({
         <Text
           modifiers={[
             font({ size: 14.5, weight: 'semibold' }),
-            foregroundStyle(theme.text),
+            foregroundStyle(canceled ? theme.text3 : theme.text),
           ]}>
           {departure.destination || 'Kierunek'}
         </Text>
@@ -401,10 +443,20 @@ function SwiftTrainRow({
       <Spacer />
       {platform ? (
         <VStack spacing={1} alignment="trailing">
-          <Text modifiers={[font({ size: 12.5, weight: 'bold' }), foregroundStyle(theme.text)]}>
+          <Text
+            modifiers={[
+              font({ size: 12.5, weight: 'bold' }),
+              foregroundStyle(departure.platformChanged ? theme.bus : theme.text),
+            ]}>
             {platform}
           </Text>
-          <Text modifiers={[font({ size: 9.5 }), foregroundStyle(theme.text2)]}>{sub}</Text>
+          <Text
+            modifiers={[
+              font({ size: 9.5 }),
+              foregroundStyle(departure.platformChanged ? theme.bus : theme.text2),
+            ]}>
+            {sub}
+          </Text>
         </VStack>
       ) : null}
     </HStack>

@@ -4,6 +4,7 @@ import {
   AppState,
   Pressable,
   StyleSheet,
+  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
@@ -23,7 +24,7 @@ import { api } from '@/lib/api';
 import { formatDistance, haversineMeters, NEARBY_MAX_METERS, plural, WARSAW_CENTER } from '@/lib/format';
 import { Radius, useTheme } from '@/lib/theme';
 import { useFavorites } from '@/lib/storage';
-import { setPanelSummary, useMapPanel } from '@/lib/mapPanel';
+import { setMapPanelOpen, setMapPanelSearching, setPanelSummary, useMapPanel } from '@/lib/mapPanel';
 import type { NearbyState, SheetTab, Stop, TrainsResponse } from '@/lib/types';
 
 type UserPoint = { lat: number; lon: number; accuracy?: number | null };
@@ -34,7 +35,7 @@ type MapScreenProps = {
 
 function sheetTopFor(detent: SheetDetent, open: boolean, height: number, bottomInset: number) {
   if (!open) return height - (bottomInset + 136);
-  if (detent === 'small') return height - 96;
+  if (detent === 'small') return height - 132;
   if (detent === 'large') return height * 0.12;
   return height * 0.52;
 }
@@ -175,37 +176,39 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
     [centerMapOn, height, insets.bottom, panelOpen, sheetDetent, visibleTop]
   );
 
-  const loadData = useCallback(async (center: { lat: number; lon: number }, hasUser: boolean) => {
+  const loadData = useCallback((center: { lat: number; lon: number }, hasUser: boolean) => {
     const seq = ++loadSeq.current;
     setLoadingNearby(true);
     setLoadingTrains(true);
-    try {
-      const response = await api.nearby(center.lat, center.lon, 10);
-      if (seq !== loadSeq.current) return;
-      const all = response.stops ?? [];
-      let mode: NearbyState['mode'] = 'city';
-      let stops = all.slice(0, 5);
-      if (hasUser) {
-        const nearest = all[0]?.distance;
-        if (Number.isFinite(nearest) && (nearest as number) <= NEARBY_MAX_METERS) {
-          mode = 'nearby';
-        } else {
-          mode = 'empty';
-          stops = [];
+
+    api
+      .nearby(center.lat, center.lon, 10)
+      .then((response) => {
+        if (seq !== loadSeq.current) return;
+        const all = response.stops ?? [];
+        let mode: NearbyState['mode'] = 'city';
+        let stops = all.slice(0, 5);
+        if (hasUser) {
+          const nearest = all[0]?.distance;
+          if (Number.isFinite(nearest) && (nearest as number) <= NEARBY_MAX_METERS) {
+            mode = 'nearby';
+          } else {
+            mode = 'empty';
+            stops = [];
+          }
         }
-      }
-      if (modeRef.current !== mode) {
-        modeRef.current = mode;
-        setTabTouched(false);
-      }
-      setNearby({ mode, stops });
-    } catch {
-      if (seq === loadSeq.current) {
-        setNearby((prev) => ({ ...prev, stops: [] }));
-      }
-    } finally {
-      if (seq === loadSeq.current) setLoadingNearby(false);
-    }
+        if (modeRef.current !== mode) {
+          modeRef.current = mode;
+          setTabTouched(false);
+        }
+        setNearby({ mode, stops });
+      })
+      .catch(() => {
+        if (seq === loadSeq.current) setNearby((prev) => ({ ...prev, stops: [] }));
+      })
+      .finally(() => {
+        if (seq === loadSeq.current) setLoadingNearby(false);
+      });
 
     api
       .trains(center.lat, center.lon, 6)
@@ -317,14 +320,17 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
   }, [hasTrains, nearby.mode, sheetTab, tabTouched]);
 
   useEffect(() => {
-    if (!mapReady) return;
-    if (nearby.mode === 'empty' && user) {
-      centerMapOn(user.lat, user.lon, { delta: 0.026, animated: true });
-    } else if (nearby.stops.length) {
-      fitNearby(nearby.stops, user, sheetDetent, panelOpen);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapReady, nearby.mode, nearby.stops, user?.lat, user?.lon, panelOpen, sheetDetent]);
+    const timer = setTimeout(() => setPanelOpen(true), 220);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    setMapPanelOpen(panelOpen);
+  }, [panelOpen]);
+
+  useEffect(() => {
+    setMapPanelSearching(searchOpen);
+  }, [searchOpen]);
 
   useEffect(() => {
     if (openRequest > 0) {
@@ -333,6 +339,16 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
       setPanelOpen(true);
     }
   }, [openRequest]);
+
+  useEffect(() => {
+    if (!mapReady) return;
+    if (nearby.mode === 'empty' && user) {
+      centerMapOn(user.lat, user.lon, { delta: 0.026, animated: true });
+    } else if (nearby.stops.length) {
+      fitNearby(nearby.stops, user, sheetDetent, panelOpen);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, nearby.mode, nearby.stops, user?.lat, user?.lon, panelOpen, sheetDetent]);
 
   useEffect(() => {
     const farthest = nearby.stops[nearby.stops.length - 1]?.distance;
@@ -544,7 +560,7 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
             })
           : null}
 
-        {activeTab === 'trains' && hasTrains
+        {hasTrains && !selectedStop
           ? stations.map((station) => (
               <Marker
                 key={String(station.id)}
@@ -553,18 +569,31 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
                 onPress={() => {
                   setTabTouched(true);
                   setSheetTab('trains');
-                  if (!panelOpen || sheetDetent === 'small') {
+                  if (sheetDetent === 'large' && panelOpen) {
+                    // keep current large view
+                  } else {
                     setSheetDetent('medium');
-                    setPanelOpen(true);
                   }
+                  setPanelOpen(true);
                   centerMapOn(station.lat, station.lon, {
                     delta: 0.018,
-                    sheetDetentOverride: panelOpen && sheetDetent !== 'small' ? sheetDetent : 'medium',
+                    sheetDetentOverride: sheetDetent === 'large' && panelOpen ? 'large' : 'medium',
                     panelOpenOverride: true,
                   });
                 }}>
-                <View style={[styles.trainPin, { backgroundColor: theme.accent }]}>
-                  <Icon name="tram.fill" size={17} color={theme.accentInk} weight="semibold" />
+                <View style={styles.trainMarker}>
+                  <View style={[styles.trainPin, { backgroundColor: theme.accent }]}>
+                    <Icon name="tram.fill" size={15} color="#FFFFFF" weight="semibold" />
+                  </View>
+                  <View
+                    style={[
+                      styles.trainLabel,
+                      { backgroundColor: theme.card, borderColor: theme.separator },
+                    ]}>
+                    <Text style={[styles.trainLabelText, { color: theme.text }]} numberOfLines={1}>
+                      {station.name}
+                    </Text>
+                  </View>
                 </View>
               </Marker>
             ))
@@ -640,6 +669,7 @@ export function MapScreen({ initialStopId }: MapScreenProps) {
           router.navigate('/trip');
         }}
         loadingTrains={loadingTrains}
+        loadingNearby={loadingNearby}
         detail={selectedStop ? <StopDetail stop={selectedStop} user={user} onBack={closeStop} /> : null}
       />
     </View>
@@ -724,16 +754,37 @@ const styles = StyleSheet.create({
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 3 },
   },
+  trainMarker: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
   trainPin: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: '#000',
     shadowOpacity: 0.22,
     shadowRadius: 7,
     shadowOffset: { width: 0, height: 3 },
+  },
+  trainLabel: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 9,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 140,
+    shadowColor: '#000',
+    shadowOpacity: 0.14,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  trainLabelText: {
+    fontSize: 12,
+    fontWeight: '600',
+    letterSpacing: -0.01,
   },
   searchPanel: {
     position: 'absolute',

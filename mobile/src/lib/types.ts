@@ -54,6 +54,11 @@ export type StopResponse = {
 
 export type TrainDeparture = {
   time: number;
+  expectedTime?: number;
+  delaySeconds?: number;
+  canceled?: boolean;
+  platformChanged?: boolean;
+  category?: string;
   train: string;
   name: string;
   brand: string;

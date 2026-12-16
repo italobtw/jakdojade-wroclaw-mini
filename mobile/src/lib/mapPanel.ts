@@ -9,10 +9,12 @@ export type PanelSummary = {
 
 type State = {
   summary: PanelSummary | null;
+  open: boolean;
+  searching: boolean;
   openRequest: number;
 };
 
-let state: State = { summary: null, openRequest: 0 };
+let state: State = { summary: null, open: false, searching: false, openRequest: 0 };
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -33,7 +35,19 @@ export function setPanelSummary(summary: PanelSummary | null) {
 }
 
 export function requestOpenPanel() {
-  state = { ...state, openRequest: state.openRequest + 1 };
+  state = { ...state, open: true, openRequest: state.openRequest + 1 };
+  emit();
+}
+
+export function setMapPanelOpen(open: boolean) {
+  if (state.open === open) return;
+  state = { ...state, open };
+  emit();
+}
+
+export function setMapPanelSearching(searching: boolean) {
+  if (state.searching === searching) return;
+  state = { ...state, searching };
   emit();
 }
 

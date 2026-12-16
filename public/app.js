@@ -774,34 +774,54 @@ function trainData() {
 function trainRow(departure, { board = false } = {}) {
   const color = departure.brandColor || "var(--label)";
   const textColor = departure.brandTextColor || "#ffffff";
-  const meta = [departure.train, departure.name]
+  const platformLabel = String(departure.platform ?? "").trim();
+  const canceled = Boolean(departure.canceled);
+  const delayMinutes = Math.max(
+    0,
+    Math.round((Number(departure.delaySeconds) || 0) / 60)
+  );
+  const expectedTime = Number.isFinite(departure.expectedTime)
+    ? departure.expectedTime
+    : departure.time;
+  const timeSub = canceled
+    ? "odwołany"
+    : delayMinutes > 0
+      ? `+${delayMinutes} min`
+      : countdown(expectedTime);
+  const timeClass = canceled ? " canceled" : delayMinutes > 0 ? " delayed" : "";
+  const metaText = [
+    departure.train,
+    departure.name,
+    departure.platformChanged ? "zmiana peronu" : "",
+  ]
     .filter(Boolean)
     .map((item) => esc(item))
     .join(" · ");
-  const platformLabel = String(departure.platform ?? "").trim();
   const platform = platformLabel
-    ? `<span class="train-platform"><b>${esc(
+    ? `<span class="train-platform"><b${departure.platformChanged ? ' class="warn"' : ""}>${esc(
         platformLabel
       )}</b><span>${
-        departure.track
-          ? `tor ${esc(departure.track)}`
-          : platformLabel.toUpperCase() === "BUS"
-            ? "bus"
-            : "peron"
+        departure.platformChanged
+          ? "zmiana"
+          : departure.track
+            ? `tor ${esc(departure.track)}`
+            : platformLabel.toUpperCase() === "BUS"
+              ? "bus"
+              : "peron"
       }</span></span>`
     : "";
   return `
     <div class="train-row${board ? " train-row-board" : ""}">
       <div class="train-when">
-        <b>${fmtTime(departure.time)}</b>
-        <span>${countdown(departure.time)}</span>
+        <b${canceled ? ' class="canceled"' : ""}>${canceled ? "—" : fmtTime(expectedTime)}</b>
+        <span class="${timeClass}">${timeSub}</span>
       </div>
       <span class="train-brand" style="background:${esc(color)};color:${esc(
         textColor
       )}">${esc(departure.brand || "PKP")}</span>
       <div class="train-info">
         <div class="train-dest">${esc(departure.destination || "Kierunek")}</div>
-        <div class="train-meta">${meta}</div>
+        <div class="train-meta">${metaText}</div>
       </div>
       ${platform}
     </div>`;

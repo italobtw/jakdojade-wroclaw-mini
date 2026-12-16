@@ -9,9 +9,9 @@ export function MapAccessory() {
   const pathname = usePathname();
   const placement = NativeTabs.BottomAccessory.usePlacement();
   const theme = useTheme();
-  const { summary } = useMapPanel();
+  const { summary, open, searching } = useMapPanel();
 
-  if (pathname !== '/' || !summary) return null;
+  if (pathname !== '/' || !summary || open || searching) return null;
 
   if (placement === 'inline') {
     return (
@@ -27,8 +27,8 @@ export function MapAccessory() {
     <Pressable
       onPress={requestOpenPanel}
       style={({ pressed }) => [styles.row, pressed && { opacity: 0.7 }]}>
-      <View style={[styles.icon, { backgroundColor: theme.accent }]}>
-        <Icon name={summary.icon} size={17} color={theme.accentInk} weight="semibold" />
+      <View style={[styles.icon, { backgroundColor: theme.card }]}>
+        <Icon name={summary.icon} size={17} color={theme.text} weight="semibold" />
       </View>
       <View style={styles.copy}>
         <Text style={[styles.title, { color: theme.text }]} numberOfLines={1}>

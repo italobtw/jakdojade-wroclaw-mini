@@ -49,12 +49,14 @@ Jeśli komputer jest wyłączony, Expo Go nie ma skąd pobrać JS — wtedy potr
 
 ## Co jest zrobione
 
-- **Mapa**: natywna Apple Maps (`react-native-maps`, `mutedStandard`, ciemny motyw systemowy), własne markery przystanków, limonkowe markery dworców PKP, niebieska kropka użytkownika.
+- **Mapa**: natywna Apple Maps (`react-native-maps`, `mutedStandard`, ciemny motyw systemowy), markery przystanków, niebieskie markery dworców PKP z **nazwami stacji** (pill z etykietą), niebieska kropka użytkownika.
 - **Liquid Glass / SwiftUI**: pasek wyszukiwania to natywny `TextField` w `@expo/ui/swift-ui` z modifierem `glassEffect` (nie RN TextInput); przycisk lokalizacji i dolna nawigacja to natywne szkło (`GlassView` + `NativeTabs` na iOS 26); segmented picker i przyciski to SwiftUI `Picker`/`Button` (`glass`/`glassProminent`).
-- **Natywny arkusz** (`@expo/ui/swift-ui` `BottomSheet`): systemowy Liquid Glass, natywny drag indicator i detenty `96 pt` / `46%` / `large`. Można go zwinąć prawie całkowicie lub zamknąć gestem; treść arkusza (nagłówek, przystanki, pociągi, empty state) jest zbudowana z komponentów SwiftUI.
-- **Bottom accessory zintegrowany z nawigacją**: nad dolnym tab barem pływa natywny pasek podsumowania („W pobliżu” / „Pociągi w pobliżu”); dotknięcie otwiera arkusz. Tab bar ma `minimizeBehavior="onScrollDown"`, więc accessory potrafi zejść do wersji inline.
+- **Natywny arkusz** (`@expo/ui/swift-ui` `BottomSheet`): systemowy Liquid Glass, natywny drag indicator i detenty `132 pt` / `46%` / `large`. Arkusz otwiera się sam na starcie i jest jednym, tym samym arkuszem — nie ma drugiego. Treść (nagłówek, przystanki, pociągi, empty state, loader) jest zbudowana z komponentów SwiftUI.
+- **Bottom accessory tylko gdy arkusz jest schowany**: dopóki arkusz jest otwarty, accessory jest ukryty (brak dwóch konkurujących powierzchni). Gdy arkusz zostanie zamknięty gestem, nad tab barem pojawia się pasek podsumowania („W pobliżu” / „Pociągi w pobliżu”); dotknięcie otwiera **ten sam** arkusz w tym samym stanie zakładki. Tab bar ma `minimizeBehavior="onScrollDown"`, więc accessory potrafi zejść do wersji inline.
+- **Kolory**: neutralna paleta iOS (systemGroupedBackground, białe karty, systemowy niebieski `#007AFF`/`#0A84FF`), bez limonki i ciepłego beżu.
 - **Przystanki**: najbliższe 5 przystanków MPK, wyszukiwanie z debounce, szczegóły przystanku z odjazdami na żywo, filtrem linii i trasą linii.
 - **Pociągi**: wiele najbliższych dworców PKP (np. Oleśnica + Oleśnica Rataje + Dąbrowa Oleśnicka), bez zbędnej karty „Tablica” — odjazdy są od razu widoczne. Gdy nie ma przystanków MPK, domyślnie otwiera się zakładka Pociągi i nagłówek „Pociągi w pobliżu”.
+- **Opóźnienia i real-time**: backend łączy rozkładowe odjazdy Koleo z tablicą stacyjną **Portal Pasażera** (`OpoznienieOdjazdu`, odwołania, zmiana peronu). Wiersz pokazuje czas planowy + opóźnienie (`+X min`), stan „odwołany” i „zmiana peronu”; lista jest sortowana po czasie rzeczywistym.
 - **Lokalizacja**: `expo-location` z `watchPositionAsync` (15 s / 35 m) — zmiana miejsca sama przełącza tryb i odświeża dane, bez ręcznego resetu.
 - **Dokąd**: planer Jakdojade z przesiadkami, wybór startu i celu, karty tras.
 - **Ulubione**: zapis przystanków w AsyncStorage, otwieranie z mapy.
@@ -88,8 +90,9 @@ mobile/
 ## Sprawdzone
 
 - `npm run typecheck` (TypeScript strict) — OK
-- `npx expo-doctor` — 20/20
+- `npx expo-doctor` — 20/20 (zależności dopasowane przez `expo install --fix`)
 - `npx expo export --platform ios` — bundle iOS buduje się poprawnie
+- Backend: `/api/nearby` ~4–9 ms (seed indeksu), `/api/trains` ~0.9 s pierwszy raz (pobranie tablicy opóźnień), ~4 ms z cache; opóźnienia/odwołania/peron z Portal Pasażera
 
 Uwaga: na Windowsie nie da się uruchomić symulatora iOS; finalny wygląd na iPhonie sprawdzasz przez Expo Go.
 

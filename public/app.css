@@ -2411,6 +2411,20 @@ body[data-search="open"] .top {
   font-variant-numeric: tabular-nums;
 }
 
+.train-when span.delayed {
+  color: var(--bus);
+  font-weight: 600;
+}
+
+.train-when span.canceled,
+.train-when b.canceled {
+  color: #ff3b30;
+}
+
+.train-platform b.warn {
+  color: var(--bus);
+}
+
 .train-brand {
   flex: 0 0 auto;
   min-width: 34px;

@@ -74,7 +74,7 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 
 - \`GET /api/trains?lat=&lon=&stationId=&limit=\` returns the nearest PKP station and its next departures.
 - Data comes from Koleo's public web API (\`api.koleo.pl/v2/main\`): station lookup, timetable departures, brand colours and train numbers; no HTML scraping and no API key.
-- Portal Pasażera was evaluated, but its search endpoints use anti-bot challenge tokens; Koleo exposes the same PKP timetable data as JSON and is far more stable.
+- Portal Pasażera is used only for the **station board** (delays/cancellations/platform changes): its timetable JSON via `/Wyswietlacz/PobierzDaneTablicy` is lightweight and does not require PoW; its search/connection endpoints are challenge-protected and are not scraped.
 - Server-side caching: 45 s for a station/day departure list, 5 min for nearest-station lookup, 24 h for brands.
 - The map sheet has a \`Pociągi\` tab for stations within 12 km: station card + next departures; tapping it opens the full station board with platform/track. No manual refresh buttons: the board refreshes every 45 s while visible and preserves scroll.
 
@@ -87,7 +87,7 @@ CSS target: `public/css/{base,shell,lists,stop,search,line,nav,trip,favorites,re
 
 ## iOS app (Expo Go)
 
-- `mobile/` is a separate Expo SDK 58 iOS app using Expo Go: Expo Router `NativeTabs` (native Liquid Glass tab bar + bottom accessory summary), `react-native-maps` (Apple Maps, mutedStandard), `@expo/ui/swift-ui` native `BottomSheet` with Liquid Glass, drag indicator and detents 96pt / 46% / large, native SwiftUI `TextField` with `glassEffect`, SwiftUI `Picker`/glass `Button` and SwiftUI sheet content; `expo-glass-effect`/`expo-blur` fallback for locate button, and `expo-symbols`.
+- `mobile/` is a separate Expo SDK 58 iOS app using Expo Go: Expo Router `NativeTabs` (native Liquid Glass tab bar + bottom accessory summary), `react-native-maps` (Apple Maps, mutedStandard) with named PKP station pins, `@expo/ui/swift-ui` native `BottomSheet` with Liquid Glass, drag indicator and detents 132pt / 46% / large, native SwiftUI `TextField` with `glassEffect`, SwiftUI `Picker`/glass `Button` and SwiftUI sheet content; `expo-glass-effect`/`expo-blur` fallback for locate button, and `expo-symbols`. One sheet only: it auto-opens; bottom accessory is visible only while the sheet is dismissed and reopens that same sheet. Neutral iOS palette (system blue accent).
 - Calls the same backend. `/api/trains` now returns `stations[]` (up to 3 nearest PKP stations within 15 km, primary 6 departures, others 4) while keeping the legacy `station`/`departures` fields for the Telegram client.
 - Location uses `watchPositionAsync` (15 s / 35 m) and refreshes nearby + trains automatically; no manual reset.
 - Details: [mobile/README.md](../mobile/README.md).

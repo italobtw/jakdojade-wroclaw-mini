@@ -15,7 +15,7 @@ import { DepartureCache } from "./lib/store.mjs";
 import { SwrCache, singleflight } from "./lib/cache.mjs";
 import { normalizeDepartures, parseApiDate, vehicleKind } from "./lib/departures.mjs";
 import { startBot } from "./lib/bot.mjs";
-import { railBoard } from "./lib/koleo.mjs";
+import { railBoard, warmRailIndex } from "./lib/koleo.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, "public");
@@ -1187,6 +1187,8 @@ async function serveStatic(req, res, url) {
     }
   }
 }
+
+warmRailIndex().catch(() => {});
 
 const server = http.createServer(async (req, res) => {
   const started = Date.now();
